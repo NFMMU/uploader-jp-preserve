@@ -312,7 +312,11 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		default:
 			if fileDescription != "" {
 				if dryRun {
-					counts.FilesFilled++
+					// The real run only fills blank descriptions, so a file whose
+					// description is already set must not be previewed as filled.
+					if file.Description == nil || strings.TrimSpace(*file.Description) == "" {
+						counts.FilesFilled++
+					}
 				} else {
 					changed, updateErr := s.fillBlankFileDescription(ctx, file.ID, fileDescription)
 					if updateErr != nil {

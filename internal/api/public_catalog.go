@@ -128,14 +128,19 @@ func (s *Server) listPublicArtifacts(c *gin.Context) {
 	default:
 		order = artifactUploadedAtExpression + " DESC, artifacts.id ASC"
 	}
-	var artifacts []model.Artifact
-	artifactQuery := query.Order(order).Offset((page - 1) * limit).Limit(limit)
-	if err := artifactQuery.Find(&artifacts).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "公開カタログを検索できませんでした。"})
-		return
+	// Read the sort date and the displayed date from the same statement so a
+	// concurrent uploaded_at backfill cannot make them disagree.
+	type artifactRow struct {
+		model.Artifact
+		ArtifactUploadedAt *time.Time `gorm:"column:artifact_uploaded_at"`
 	}
-	uploadedAtByArtifact, err := s.publicArtifactUploadedAtByID(c, artifacts)
-	if err != nil {
+	var artifacts []artifactRow
+	artifactQuery := query.
+		Select("artifacts.*, (" + artifactUploadedAtExpression + ") AS artifact_uploaded_at").
+		Order(order).
+		Offset((page - 1) * limit).
+		Limit(limit)
+	if err := artifactQuery.Find(&artifacts).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "公開カタログを検索できませんでした。"})
 		return
 	}
@@ -152,42 +157,10 @@ func (s *Server) listPublicArtifacts(c *gin.Context) {
 		items = append(items, publicCatalogArtifact{
 			ID: artifact.ID, Title: artifact.Title, CreatorName: artifact.CreatorName,
 			SourceURL: uploaderSourceURLForAccess(artifact.SourceURL), Description: artifact.Description,
-			UploadedAt: uploadedAtByArtifact[artifact.ID], CreatedAt: artifact.CreatedAt, Files: files,
+			UploadedAt: artifact.ArtifactUploadedAt, CreatedAt: artifact.CreatedAt, Files: files,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "page": page, "limit": limit, "total": total})
-}
-
-func (s *Server) publicArtifactUploadedAtByID(c *gin.Context, artifacts []model.Artifact) (map[string]*time.Time, error) {
-	result := make(map[string]*time.Time, len(artifacts))
-	if len(artifacts) == 0 {
-		return result, nil
-	}
-	ids := make([]string, 0, len(artifacts))
-	for _, artifact := range artifacts {
-		ids = append(ids, artifact.ID)
-	}
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, 0, len(ids))
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	var rows []struct {
-		ArtifactID string     `gorm:"column:artifact_id"`
-		UploadedAt *time.Time `gorm:"column:uploaded_at"`
-	}
-	if err := s.db.WithContext(c.Request.Context()).Raw(
-		`SELECT artifact_id, MIN(uploaded_at) AS uploaded_at FROM file_objects WHERE artifact_id IN (`+placeholders+`) AND deleted_at IS NULL GROUP BY artifact_id`,
-		args...,
-	).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		if row.UploadedAt != nil {
-			result[row.ArtifactID] = row.UploadedAt
-		}
-	}
-	return result, nil
 }
 
 func (s *Server) getPublicArtifact(c *gin.Context) {

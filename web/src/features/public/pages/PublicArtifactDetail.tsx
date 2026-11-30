@@ -20,6 +20,7 @@ export function PublicArtifactDetail() {
 	const [item, setItem] = useState<PublicArtifact | null>(null);
 	const [query, setQuery] = useState("");
 	const [submitted, setSubmitted] = useState("");
+	const [reloadKey, setReloadKey] = useState(0);
 	const [page, setPage] = useState(1);
 	const [limit, setLimit] = useState(20);
 	const [total, setTotal] = useState(0);
@@ -52,12 +53,14 @@ export function PublicArtifactDetail() {
 		return () => {
 			active = false;
 		};
-	}, [id, submitted, page, limit]);
+	}, [id, submitted, reloadKey, page, limit]);
 
 	function search(event: FormEvent) {
 		event.preventDefault();
 		setPage(1);
 		setSubmitted(query.trim());
+		// Re-submitting the same term must still retry after a failed request.
+		setReloadKey((value) => value + 1);
 	}
 
 	if (loading && !item) {
