@@ -101,7 +101,6 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 								className="secondary"
 								type="button"
 								onClick={() => setBackfillOpen(true)}
-								disabled={backfill.running}
 							>
 								<RefreshCw size={16} /> 説明を再取得
 							</button>
@@ -278,9 +277,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 			{backfillOpen && (
 				<Modal
 					title="既存の説明・コメントを再取得"
-					close={() => {
-						if (!backfill.running) setBackfillOpen(false);
-					}}
+					close={() => setBackfillOpen(false)}
 				>
 					<div className="form-stack">
 						<p>
@@ -321,7 +318,6 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 								type="button"
 								className="secondary"
 								onClick={() => setBackfillOpen(false)}
-								disabled={backfill.running}
 							>
 								閉じる
 							</button>

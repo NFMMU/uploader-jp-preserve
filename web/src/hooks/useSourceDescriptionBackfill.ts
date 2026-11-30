@@ -9,8 +9,14 @@ export type SourceDescriptionCounts = {
 	artifacts_filled?: number;
 	files_filled?: number;
 	skipped_password?: number;
+	skipped_manual_auth?: number;
 	failures?: number;
 };
+
+const POLL_INTERVAL_MS = 2000;
+// The server stops a run after 3 hours; keep polling a little longer so the
+// final state of a run that ends right at that limit is still collected.
+const POLL_WINDOW_MS = 3 * 60 * 60 * 1000 + 15 * 60 * 1000;
 
 export type SourceDescriptionStatus = {
 	status:
@@ -61,6 +67,8 @@ export function summarizeSourceDescriptionBackfill(
 	const extras: string[] = [];
 	if (counts.skipped_password)
 		extras.push(`パスワード要 ${counts.skipped_password}件`);
+	if (counts.skipped_manual_auth)
+		extras.push(`追加認証要 ${counts.skipped_manual_auth}件`);
 	if (counts.failures) extras.push(`失敗 ${counts.failures}件`);
 	return extras.length > 0 ? `${base}（${extras.join("・")}）` : base;
 }
@@ -78,14 +86,12 @@ export function useSourceDescriptionBackfill(
 	const [note, setNote] = useState("");
 	const timer = useRef<number | undefined>(undefined);
 	const alive = useRef(true);
-
-	useEffect(() => {
-		alive.current = true;
-		return () => {
-			alive.current = false;
-			window.clearTimeout(timer.current);
-		};
-	}, []);
+	// Refs keep the mount-time restore effect free of changing dependencies.
+	const apiRef = useRef(api);
+	apiRef.current = api;
+	const pollRef = useRef<(runId: string, deadline: number) => Promise<void>>(
+		async () => {},
+	);
 
 	const poll = async (runId: string, deadline: number) => {
 		const controller = new AbortController();
@@ -99,7 +105,18 @@ export function useSourceDescriptionBackfill(
 			})) as SourceDescriptionStatus;
 			window.clearTimeout(requestTimeout);
 			if (!alive.current) return;
-			if (next.status !== "unknown" && next.run_id === runId) {
+			if (next.status === "unknown") {
+				// The server no longer knows this run (for example after a restart).
+				// Stop polling instead of waiting for the deadline.
+				setRunning(false);
+				setNote(
+					"実行結果を確認できませんでした（サーバーの再起動などで状態が失われた可能性があります）",
+				);
+				notify("説明の再取得の実行結果を確認できませんでした");
+				onFinished();
+				return;
+			}
+			if (next.run_id === runId) {
 				setStatus(next);
 				if (
 					next.status === "completed" ||
@@ -130,8 +147,43 @@ export function useSourceDescriptionBackfill(
 			);
 			return;
 		}
-		timer.current = window.setTimeout(() => poll(runId, deadline), 2000);
+		timer.current = window.setTimeout(
+			() => poll(runId, deadline),
+			POLL_INTERVAL_MS,
+		);
 	};
+	pollRef.current = poll;
+
+	useEffect(() => {
+		alive.current = true;
+		// Restore the server-side state so a reload neither hides a running job nor
+		// makes the screen offer a duplicate start.
+		const restore = async () => {
+			try {
+				const current = (await apiRef.current(
+					"/admin/source-descriptions/backfill",
+				)) as SourceDescriptionStatus;
+				if (!alive.current) return;
+				if (current.status === "running" && current.run_id) {
+					setStatus(current);
+					setRunning(true);
+					pollRef.current(current.run_id, Date.now() + POLL_WINDOW_MS);
+				} else if (
+					current.status === "completed" ||
+					current.status === "failed"
+				) {
+					setStatus(current);
+				}
+			} catch {
+				// The operation stays usable even when the initial state is unknown.
+			}
+		};
+		restore();
+		return () => {
+			alive.current = false;
+			window.clearTimeout(timer.current);
+		};
+	}, []);
 
 	const start = async (options?: { dryRun?: boolean }) => {
 		if (running) return;
@@ -167,7 +219,7 @@ export function useSourceDescriptionBackfill(
 						: "説明の再取得を開始しました",
 				);
 			}
-			poll(runId, Date.now() + 60 * 60 * 1000);
+			poll(runId, Date.now() + POLL_WINDOW_MS);
 		} catch (error) {
 			if (!alive.current) return;
 			setRunning(false);

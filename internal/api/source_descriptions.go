@@ -37,12 +37,13 @@ var (
 // screen. "Would update" and "updated" share the same fields so a dry run reads
 // the same way.
 type sourceDescriptionBackfillCounts struct {
-	ArtifactPages   int `json:"artifact_pages"`
-	FilePages       int `json:"file_pages"`
-	ArtifactsFilled int `json:"artifacts_filled"`
-	FilesFilled     int `json:"files_filled"`
-	SkippedPassword int `json:"skipped_password"`
-	Failures        int `json:"failures"`
+	ArtifactPages     int `json:"artifact_pages"`
+	FilePages         int `json:"file_pages"`
+	ArtifactsFilled   int `json:"artifacts_filled"`
+	FilesFilled       int `json:"files_filled"`
+	SkippedPassword   int `json:"skipped_password"`
+	SkippedManualAuth int `json:"skipped_manual_auth"`
+	Failures          int `json:"failures"`
 }
 
 type sourceDescriptionBackfillState struct {
@@ -197,7 +198,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		artifactQuery = artifactQuery.Where("id = ?", artifactID)
 	}
 	if err := artifactQuery.Order("created_at").Find(&artifacts).Error; err != nil {
-		s.finishSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"))
+		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, actor)
 		return
 	}
 	var files []model.FileObject
@@ -209,13 +210,13 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		fileQuery = fileQuery.Where("artifact_id = ?", artifactID)
 	}
 	if err := fileQuery.Order("created_at").Find(&files).Error; err != nil {
-		s.finishSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"))
+		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"), dryRun, 0, actor)
 		return
 	}
 
 	blankArtifacts, err := s.blankArtifactIDs(ctx)
 	if err != nil {
-		s.finishSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"))
+		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, actor)
 		return
 	}
 
@@ -243,9 +244,15 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 			st.Current = label
 		})
 		password := s.artifactSourcePassword(ctx, artifact.ID)
-		artifactDescription, _, err := s.fetchUploaderDescriptions(ctx, artifact.SourceURL, password)
+		// Always read the uploader's own page; a stored download-page URL is
+		// collapsed to the uploader root first so the download instruction is
+		// never stored as the artifact description.
+		artifactPageURL := uploaderArtifactSourceURL(artifact.SourceURL)
+		artifactDescription, _, err := s.fetchUploaderDescriptions(ctx, artifactPageURL, password)
 		counts.ArtifactPages++
 		switch {
+		case errors.Is(err, errUploaderPageNeedsManualAuth):
+			counts.SkippedManualAuth++
 		case errors.Is(err, errUploaderPagePasswordRequired):
 			counts.SkippedPassword++
 		case err != nil:
@@ -295,6 +302,8 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		_, fileDescription, err := s.fetchUploaderDescriptions(ctx, *file.SourceURL, password)
 		counts.FilePages++
 		switch {
+		case errors.Is(err, errUploaderPageNeedsManualAuth):
+			counts.SkippedManualAuth++
 		case errors.Is(err, errUploaderPagePasswordRequired):
 			counts.SkippedPassword++
 		case err != nil:
@@ -314,21 +323,26 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		s.reportBackfillCounts(runID, counts)
 	}
 
-	runErr := ctx.Err()
+	s.finalizeSourceDescriptionBackfill(runID, counts, ctx.Err(), dryRun, processed, actor)
+}
+
+// finalizeSourceDescriptionBackfill records the terminal state and writes the
+// audit entry. Every exit path of the run goes through it so a failure while
+// loading targets still leaves a trace.
+func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun bool, processed int, actor *model.User) {
 	s.finishSourceDescriptionBackfill(runID, counts, runErr)
 	result := "success"
-	if runErr != nil {
-		result = "partial"
-	} else if counts.Failures > 0 {
+	if runErr != nil || counts.Failures > 0 {
 		result = "partial"
 	}
-	reason := fmt.Sprintf("dry_run=%t artifacts_filled=%d files_filled=%d skipped_password=%d failures=%d processed=%d",
-		dryRun, counts.ArtifactsFilled, counts.FilesFilled, counts.SkippedPassword, counts.Failures, processed)
+	reason := fmt.Sprintf("dry_run=%t artifacts_filled=%d files_filled=%d skipped_password=%d skipped_manual_auth=%d failures=%d processed=%d",
+		dryRun, counts.ArtifactsFilled, counts.FilesFilled, counts.SkippedPassword, counts.SkippedManualAuth, counts.Failures, processed)
 	s.audit(nil, actor, "system", runID, "source_description.backfill", result, &reason)
 	if s.logger != nil {
 		s.logger.Info("source_description_backfill_finished",
 			"run_id", runID, "dry_run", dryRun, "artifacts_filled", counts.ArtifactsFilled,
-			"files_filled", counts.FilesFilled, "skipped_password", counts.SkippedPassword, "failures", counts.Failures)
+			"files_filled", counts.FilesFilled, "skipped_password", counts.SkippedPassword,
+			"skipped_manual_auth", counts.SkippedManualAuth, "failures", counts.Failures)
 	}
 }
 
@@ -437,7 +451,21 @@ func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password
 		if password == "" {
 			return "", "", errUploaderPagePasswordRequired
 		}
-		pageURL, body, err = submitUploaderListingPassword(ctx, client, pageURL, doc, password)
+		// The password POST must never follow a redirect to another host, or the
+		// body would be replayed there. Keep the shared client unchanged and use a
+		// copy that allows same-host redirects only.
+		submitClient := *client
+		submitClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return errors.New("リダイレクトが多すぎます")
+			}
+			if req.URL.Scheme != "https" ||
+				!strings.EqualFold(req.URL.Hostname(), pageURL.Hostname()) {
+				return errors.New("パスワード送信後のリダイレクト先が元のホストではありません")
+			}
+			return nil
+		}
+		pageURL, body, err = submitUploaderListingPassword(ctx, &submitClient, pageURL, doc, password)
 		if err != nil {
 			return "", "", err
 		}

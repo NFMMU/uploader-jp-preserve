@@ -23,6 +23,25 @@ func TestSourceDescriptionBackfillIsSingleFlight(t *testing.T) {
 	}
 }
 
+func TestUploaderArtifactSourceURLCollapsesDownloadPages(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"stored download path", "/blazeraptor/download/9", "/blazeraptor"},
+		{"stored uploader root", "/blazeraptor", "/blazeraptor"},
+		{"absolute uu download", "https://uu.getuploader.com/blazeraptor/download/9", "https://uu.getuploader.com/blazeraptor"},
+		{"absolute ux download with query", "https://ux.getuploader.com/blazeraptor/download/9?step=2", "https://ux.getuploader.com/blazeraptor"},
+		{"other host is untouched", "https://www.uploader.jp/home/user", "https://www.uploader.jp/home/user"},
+	}
+	for _, tc := range cases {
+		if got := uploaderArtifactSourceURL(tc.in); got != tc.want {
+			t.Errorf("%s: uploaderArtifactSourceURL(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestSourceDescriptionBackfillSnapshotReportsResult(t *testing.T) {
 	s := &Server{}
 	runID, _ := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "")
