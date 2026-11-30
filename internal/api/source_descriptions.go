@@ -41,6 +41,7 @@ type sourceDescriptionBackfillCounts struct {
 	FilePages       int `json:"file_pages"`
 	ArtifactsFilled int `json:"artifacts_filled"`
 	FilesFilled     int `json:"files_filled"`
+	FilesDated      int `json:"files_dated"`
 	SkippedPassword int `json:"skipped_password"`
 	Failures        int `json:"failures"`
 }
@@ -202,7 +203,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 	}
 	var files []model.FileObject
 	fileQuery := s.db.WithContext(ctx).
-		Where("(description IS NULL OR btrim(description) = '')").
+		Where("(description IS NULL OR btrim(description) = '' OR uploaded_at IS NULL)").
 		Where("source_url IS NOT NULL AND btrim(source_url) <> ''").
 		Where("deleted_at IS NULL AND deletion_requested_at IS NULL")
 	if artifactID != "" {
@@ -243,7 +244,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 			st.Current = label
 		})
 		password := s.artifactSourcePassword(ctx, artifact.ID)
-		artifactDescription, _, err := s.fetchUploaderDescriptions(ctx, artifact.SourceURL, password)
+		artifactDescription, _, _, err := s.fetchUploaderDescriptions(ctx, artifact.SourceURL, password)
 		counts.ArtifactPages++
 		switch {
 		case errors.Is(err, errUploaderPagePasswordRequired):
@@ -292,22 +293,36 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		}
 		// Only the file comment is taken from a download page: its ".lead" element
 		// is the "…をダウンロードします" instruction, not the uploader description.
-		_, fileDescription, err := s.fetchUploaderDescriptions(ctx, *file.SourceURL, password)
+		_, fileDescription, uploadedAt, err := s.fetchUploaderDescriptions(ctx, *file.SourceURL, password)
 		counts.FilePages++
 		switch {
 		case errors.Is(err, errUploaderPagePasswordRequired):
 			counts.SkippedPassword++
 		case err != nil:
 			recordFailure(label + ": " + err.Error())
-		case fileDescription != "":
-			if dryRun {
-				counts.FilesFilled++
-			} else {
-				changed, updateErr := s.fillBlankFileDescription(ctx, file.ID, fileDescription)
-				if updateErr != nil {
-					recordFailure(label + ": コメントを保存できませんでした")
-				} else if changed {
+		default:
+			if fileDescription != "" {
+				if dryRun {
 					counts.FilesFilled++
+				} else {
+					changed, updateErr := s.fillBlankFileDescription(ctx, file.ID, fileDescription)
+					if updateErr != nil {
+						recordFailure(label + ": コメントを保存できませんでした")
+					} else if changed {
+						counts.FilesFilled++
+					}
+				}
+			}
+			if uploadedAt != nil && file.UploadedAt == nil {
+				if dryRun {
+					counts.FilesDated++
+				} else {
+					changed, updateErr := s.fillBlankFileUploadedAt(ctx, file.ID, *uploadedAt)
+					if updateErr != nil {
+						recordFailure(label + ": 投稿日時を保存できませんでした")
+					} else if changed {
+						counts.FilesDated++
+					}
 				}
 			}
 		}
@@ -366,6 +381,13 @@ func (s *Server) fillBlankFileDescription(ctx context.Context, id, description s
 	return result.RowsAffected > 0, result.Error
 }
 
+func (s *Server) fillBlankFileUploadedAt(ctx context.Context, id string, uploadedAt time.Time) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&model.FileObject{}).
+		Where("id = ? AND uploaded_at IS NULL", id).
+		Update("uploaded_at", uploadedAt)
+	return result.RowsAffected > 0, result.Error
+}
+
 // artifactSourcePassword returns the first stored password for the artifact's
 // files. Listing pages are usually protected with the same password as the
 // files inside them.
@@ -387,10 +409,10 @@ func (s *Server) artifactSourcePassword(ctx context.Context, artifactID string) 
 // fetchUploaderDescriptions loads one uploader page and returns the uploader
 // and file descriptions it contains. Passwords are only sent to the page's own
 // host through the same form handling used by listing discovery.
-func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password string) (string, string, error) {
+func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password string) (artifactDescription, fileDescription string, uploadedAt *time.Time, err error) {
 	validated, err := validateUploaderURL(uploaderSourceURLForAccess(strings.TrimSpace(rawURL)))
 	if err != nil {
-		return "", "", errors.New("uploader.jp の URL ではありません")
+		return "", "", nil, errors.New("uploader.jp の URL ではありません")
 	}
 	jar, _ := cookiejar.New(nil)
 	client := &http.Client{
@@ -408,52 +430,53 @@ func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, validated, nil)
 	if err != nil {
-		return "", "", errors.New("ページを取得できませんでした")
+		return "", "", nil, errors.New("ページを取得できませんでした")
 	}
 	req.Header.Set("User-Agent", "uploader-jp-archive/1.0 (description backfill)")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", errors.New("uploader.jp に接続できませんでした")
+		return "", "", nil, errors.New("uploader.jp に接続できませんでした")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("uploader.jp が HTTP %d を返しました", resp.StatusCode)
+		return "", "", nil, fmt.Errorf("uploader.jp が HTTP %d を返しました", resp.StatusCode)
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	if !strings.Contains(contentType, "text/html") && !strings.Contains(contentType, "application/xhtml+xml") {
-		return "", "", errors.New("HTML のページではありません")
+		return "", "", nil, errors.New("HTML のページではありません")
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxUploaderHTMLBytes+1))
 	if err != nil || len(body) > maxUploaderHTMLBytes {
-		return "", "", errors.New("ページが大きすぎるか読み込めませんでした")
+		return "", "", nil, errors.New("ページが大きすぎるか読み込めませんでした")
 	}
 	pageURL := resp.Request.URL
 	doc, err := xhtml.Parse(bytes.NewReader(body))
 	if err != nil {
-		return "", "", errors.New("ページを解析できませんでした")
+		return "", "", nil, errors.New("ページを解析できませんでした")
 	}
 	if hasPasswordInput(doc) {
 		if password == "" {
-			return "", "", errUploaderPagePasswordRequired
+			return "", "", nil, errUploaderPagePasswordRequired
 		}
 		pageURL, body, err = submitUploaderListingPassword(ctx, client, pageURL, doc, password)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, err
 		}
 		doc, err = xhtml.Parse(bytes.NewReader(body))
 		if err != nil {
-			return "", "", errors.New("パスワード送信後のページを解析できませんでした")
+			return "", "", nil, errors.New("パスワード送信後のページを解析できませんでした")
 		}
 		if hasPasswordInput(doc) {
-			return "", "", errUploaderPagePasswordRequired
+			return "", "", nil, errUploaderPagePasswordRequired
 		}
 	}
 	if hasCaptcha(doc, strings.ToLower(htmlText(doc))) {
-		return "", "", errUploaderPageNeedsManualAuth
+		return "", "", nil, errUploaderPageNeedsManualAuth
 	}
-	artifactDescription, fileDescription := uploaderpage.ExtractDescriptions(doc)
-	return artifactDescription, fileDescription, nil
+	artifactDescription, fileDescription = uploaderpage.ExtractDescriptions(doc)
+	uploadedAt = uploaderpage.ExtractUploadedAt(doc)
+	return artifactDescription, fileDescription, uploadedAt, nil
 }
 
 // blankArtifactIDs lists every artifact whose description is still empty. Dry

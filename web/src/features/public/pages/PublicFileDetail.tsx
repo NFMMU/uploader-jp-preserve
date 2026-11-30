@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { publicAPI } from "@/api/public";
 import { PageMeta } from "@/components/common/PageMeta";
-import { formatBytes } from "@/lib/format";
+import { date, formatBytes } from "@/lib/format";
 import type { PublicFileDetail as PublicFileDetailType } from "@/types/public";
 import { PublicFileRow } from "./PublicFileRow";
 
@@ -66,6 +66,8 @@ export function PublicFileDetail() {
 				</dd>
 				<dt>ファイルサイズ</dt>
 				<dd>{formatBytes(item.size_bytes)}</dd>
+				<dt>投稿日</dt>
+				<dd>{date(item.uploaded_at || item.created_at)}</dd>
 				{item.media_type && (
 					<>
 						<dt>MIME タイプ</dt>

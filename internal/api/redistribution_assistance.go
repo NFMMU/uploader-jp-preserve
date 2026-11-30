@@ -394,7 +394,7 @@ func (s *Server) ingestPublicRequestUpload(c *gin.Context) {
 		return
 	}
 
-	if !s.queueStagedIngest(c, file, tmpName, written, sha, "application/octet-stream", *request.IntakeFileName, 3, fileSourceURL, "", "", "", "", "") {
+	if !s.queueStagedIngest(c, file, tmpName, written, sha, "application/octet-stream", *request.IntakeFileName, 3, fileSourceURL, "", "", nil, "", "", "") {
 		rollbackErr := db.Transaction(func(tx *gorm.DB) error {
 			if err := lockUploaderArtifactRoots(tx, artifactSourceURL); err != nil {
 				return err

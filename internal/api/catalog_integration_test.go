@@ -252,6 +252,90 @@ func TestPublicCatalogPaginationIntegration(t *testing.T) {
 	}
 }
 
+func TestPublicCatalogSortAndFileSearchIntegration(t *testing.T) {
+	db, _ := catalogTestDB(t)
+	nodeID := uuid.NewString()
+	catalogExec(t, db, `INSERT INTO nodes (id, name, node_type, status, capacity_bytes, used_bytes,
+		available_bytes, requested_capacity_bytes, created_at, updated_at, last_seen_at)
+		VALUES (?, 'test node', 'A', 'online', 1000, 0, 1000, 1000, now(), now(), now())`, nodeID)
+
+	type artifactSpec struct {
+		id       string
+		title    string
+		uploaded time.Time
+	}
+	specs := []artifactSpec{
+		{uuid.NewString(), "bravo", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
+		{uuid.NewString(), "alpha", time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)},
+		{uuid.NewString(), "charlie", time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)},
+	}
+	addPlacement := func(t *testing.T, fileID string) {
+		t.Helper()
+		catalogExec(t, db, `INSERT INTO placements (id, file_object_id, node_id, storage_key, status, created_at)
+			VALUES (?, ?, ?, 'key', 'verified', now())`, uuid.NewString(), fileID, nodeID)
+	}
+	for _, spec := range specs {
+		catalogExec(t, db, `INSERT INTO artifacts (id, title, source_url, created_at, updated_at)
+			VALUES (?, ?, ?, now(), now())`, spec.id, spec.title, "https://example.invalid/"+spec.title)
+		fileID := uuid.NewString()
+		catalogExec(t, db, `INSERT INTO file_objects (id, artifact_id, original_filename, size_bytes, sha256,
+			preservation_status, redistribution_policy, public_download_enabled, uploaded_at, created_at)
+			VALUES (?, ?, ?, 1000, repeat('a', 64), 'verified', 'allowed', true, ?, now())`,
+			fileID, spec.id, spec.title+".zip", spec.uploaded)
+		addPlacement(t, fileID)
+	}
+	// alpha gets a second file that can be found by name and by comment.
+	extraID := uuid.NewString()
+	catalogExec(t, db, `INSERT INTO file_objects (id, artifact_id, original_filename, size_bytes, sha256,
+		description, preservation_status, redistribution_policy, public_download_enabled, uploaded_at, created_at)
+		VALUES (?, ?, 'extra.txt', 1000, repeat('b', 64), '特別なコメント', 'verified', 'allowed', true, ?, now())`,
+		extraID, specs[1].id, time.Date(2026, 3, 5, 6, 7, 8, 0, time.UTC))
+	addPlacement(t, extraID)
+
+	s := &Server{db: db}
+	listTitles := func(query string) []string {
+		t.Helper()
+		var list struct {
+			Items []publicCatalogArtifact
+			Total int
+		}
+		if status := catalogResponse(t, s.listPublicArtifacts, query, &list); status != http.StatusOK || list.Total != 3 {
+			t.Fatalf("%s: status=%d total=%d", query, status, list.Total)
+		}
+		titles := make([]string, 0, len(list.Items))
+		for _, item := range list.Items {
+			titles = append(titles, item.Title)
+		}
+		return titles
+	}
+	if got := strings.Join(listTitles("/?sort=date_desc"), ","); got != "alpha,charlie,bravo" {
+		t.Fatalf("date_desc order = %s", got)
+	}
+	if got := strings.Join(listTitles("/?sort=date_asc"), ","); got != "bravo,charlie,alpha" {
+		t.Fatalf("date_asc order = %s", got)
+	}
+	if got := strings.Join(listTitles("/?sort=title_asc"), ","); got != "alpha,bravo,charlie" {
+		t.Fatalf("title_asc order = %s", got)
+	}
+
+	var detail struct {
+		Item  publicCatalogArtifact `json:"item"`
+		Total int                   `json:"files_total"`
+	}
+	if status := catalogResponse(t, s.getPublicArtifact, "/"+specs[1].id+"?q=extra", &detail); status != http.StatusOK || detail.Total != 1 || len(detail.Item.Files) != 1 || detail.Item.Files[0].OriginalFilename != "extra.txt" {
+		t.Fatalf("filename search: status=%d total=%d files=%+v", status, detail.Total, detail.Item.Files)
+	}
+	if status := catalogResponse(t, s.getPublicArtifact, "/"+specs[1].id+"?q="+url.QueryEscape("特別な"), &detail); status != http.StatusOK || detail.Total != 1 || detail.Item.Files[0].ID != extraID {
+		t.Fatalf("comment search: status=%d total=%d files=%+v", status, detail.Total, detail.Item.Files)
+	}
+	if status := catalogResponse(t, s.getPublicArtifact, "/"+specs[1].id+"?q=missing", &detail); status != http.StatusOK || detail.Total != 0 || len(detail.Item.Files) != 0 {
+		t.Fatalf("empty search: status=%d total=%d files=%+v", status, detail.Total, detail.Item.Files)
+	}
+	if detail.Item.UploadedAt == nil || !detail.Item.UploadedAt.Equal(specs[1].uploaded) {
+		t.Fatalf("artifact uploaded_at = %v, want %v", detail.Item.UploadedAt, specs[1].uploaded)
+	}
+}
+
 func splitSQLStatements(sql string) []string {
 	var statements []string
 	start := 0

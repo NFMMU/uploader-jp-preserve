@@ -513,7 +513,7 @@ func (s *Server) ingestFile(c *gin.Context) {
 	if mediaType == "" {
 		mediaType = "application/octet-stream"
 	}
-	s.queueStagedIngest(c, file, tmpName, written, sha, mediaType, filename, priority, file.SourceURL, "", "", "", "", "")
+	s.queueStagedIngest(c, file, tmpName, written, sha, mediaType, filename, priority, file.SourceURL, "", "", nil, "", "", "")
 }
 
 func (s *Server) clearFailedTasks(c *gin.Context) {
@@ -537,7 +537,7 @@ func (s *Server) clearFailedTasks(c *gin.Context) {
 
 // queueStagedIngest takes a verified temporary file and queues its storage on two nodes.
 // The temporary file is removed on every exit path.
-func (s *Server) queueStagedIngest(c *gin.Context, file model.FileObject, tmpName string, written int64, sha, mediaType, filename string, priority int, sourceURL *string, artifactDescription, fileDescription, sourceFetchTaskID, sourceFetchNodeID, sourceFetchLease string) bool {
+func (s *Server) queueStagedIngest(c *gin.Context, file model.FileObject, tmpName string, written int64, sha, mediaType, filename string, priority int, sourceURL *string, artifactDescription, fileDescription string, uploadedAt *time.Time, sourceFetchTaskID, sourceFetchNodeID, sourceFetchLease string) bool {
 	defer os.Remove(tmpName)
 	nodes, err := s.selectNodesForCapacity(c, written, 2)
 	if err != nil {
@@ -589,6 +589,11 @@ func (s *Server) queueStagedIngest(c *gin.Context, file model.FileObject, tmpNam
 		}
 		if strings.TrimSpace(artifactDescription) != "" {
 			if err := tx.Model(&model.Artifact{}).Where("id = ? AND (description IS NULL OR btrim(description) = '')", file.ArtifactID).Update("description", artifactDescription).Error; err != nil {
+				return err
+			}
+		}
+		if uploadedAt != nil {
+			if err := tx.Model(&model.FileObject{}).Where("id = ? AND uploaded_at IS NULL", file.ID).Update("uploaded_at", *uploadedAt).Error; err != nil {
 				return err
 			}
 		}
@@ -1658,6 +1663,16 @@ func (s *Server) receiveSourceFetchContent(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	var uploadedAt *time.Time
+	if raw := strings.TrimSpace(c.GetHeader("X-Source-Uploaded-At")); raw != "" {
+		parsed, parseErr := time.Parse(time.RFC3339, raw)
+		if parseErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid X-Source-Uploaded-At header"})
+			return
+		}
+		utc := parsed.UTC()
+		uploadedAt = &utc
+	}
 	if _, err := uuid.Parse(lease); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid lease_token is required"})
 		return
@@ -1720,7 +1735,7 @@ func (s *Server) receiveSourceFetchContent(c *gin.Context) {
 	}
 	sha := hex.EncodeToString(hasher.Sum(nil))
 	sourceURL := file.SourceURL
-	s.queueStagedIngest(c, file, tmpName, written, sha, mediaType, filename, int(task.Priority), sourceURL, artifactDescription, fileDescription, task.ID, node.ID, lease)
+	s.queueStagedIngest(c, file, tmpName, written, sha, mediaType, filename, int(task.Priority), sourceURL, artifactDescription, fileDescription, uploadedAt, task.ID, node.ID, lease)
 }
 
 func (s *Server) replicaContent(c *gin.Context) {

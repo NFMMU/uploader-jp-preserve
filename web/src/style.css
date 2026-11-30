@@ -1287,6 +1287,37 @@ footer > span {
 .public-success button:hover {
 	background: #444;
 }
+.public-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+	margin: 0 0 26px;
+}
+.public-toolbar .public-search {
+	flex: 1 1 260px;
+	margin: 0;
+}
+.public-sort {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: #555;
+	white-space: nowrap;
+}
+.public-sort select {
+	border: 1px solid #ccc;
+	border-radius: 3px;
+	background: #fff;
+	padding: 9px 10px;
+	font: inherit;
+	font-size: 12px;
+	color: #222;
+}
+.public-file-search {
+	margin: 0 0 16px;
+}
 .public-list {
 	border-top: 1px solid #ddd;
 }

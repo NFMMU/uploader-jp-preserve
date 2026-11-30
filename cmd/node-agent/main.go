@@ -400,6 +400,9 @@ func (a *agent) fetchAndUploadSource(ctx context.Context, t task) error {
 	if fetched.FileDescription != "" {
 		req.Header.Set("X-Source-File-Description", base64.RawURLEncoding.EncodeToString([]byte(fetched.FileDescription)))
 	}
+	if fetched.UploadedAt != nil {
+		req.Header.Set("X-Source-Uploaded-At", fetched.UploadedAt.UTC().Format(time.RFC3339))
+	}
 	if fetched.Size >= 0 {
 		req.ContentLength = fetched.Size
 	}

@@ -402,6 +402,35 @@ func TestExtractUploaderDescriptions(t *testing.T) {
 	}
 }
 
+func TestExtractUploaderUploadedAt(t *testing.T) {
+	doc, err := xhtml.Parse(strings.NewReader(`
+		<html><body>
+			<table><tbody>
+				<tr><th>ファイル</th><td>glitch.zip</td></tr>
+				<tr><th>コメント</th><td>グリッチエフェクト</td></tr>
+				<tr><th>日時</th><td>2026/08/18 21:35:12</td></tr>
+			</tbody></table>
+		</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := extractUploaderUploadedAt(doc)
+	want := time.Date(2026, 8, 18, 12, 35, 12, 0, time.UTC)
+	if got == nil || !got.Equal(want) {
+		t.Fatalf("unexpected uploaded at: %v, want %v", got, want)
+	}
+}
+
+func TestExtractUploaderUploadedAtIgnoresMissingField(t *testing.T) {
+	doc, err := xhtml.Parse(strings.NewReader(`<html><body><table><tr><th>ファイル</th><td>glitch.zip</td></tr></table></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := extractUploaderUploadedAt(doc); got != nil {
+		t.Fatalf("expected nil uploaded at, got %v", got)
+	}
+}
+
 func TestExtractUploaderDescriptionsIgnoresMissingFields(t *testing.T) {
 	doc, err := xhtml.Parse(strings.NewReader(`<html><body><table><tr><th>ファイル</th><td>glitch.zip</td></tr></table></body></html>`))
 	if err != nil {

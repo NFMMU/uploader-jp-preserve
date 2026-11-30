@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { publicAPI } from "@/api/public";
 import { PageMeta } from "@/components/common/PageMeta";
 import { Pagination } from "@/components/common/Pagination";
+import { date } from "@/lib/format";
 import type { PublicArtifact } from "@/types/public";
 
 type PublicArtifactsResponse = {
@@ -15,6 +16,7 @@ type PublicArtifactsResponse = {
 export function PublicCatalog() {
 	const [query, setQuery] = useState("");
 	const [submitted, setSubmitted] = useState("");
+	const [sort, setSort] = useState("date_desc");
 	const [items, setItems] = useState<PublicArtifact[]>([]);
 	const [page, setPage] = useState(1);
 	const [limit, setLimit] = useState(20);
@@ -29,7 +31,7 @@ export function PublicCatalog() {
 		setError("");
 
 		publicAPI<PublicArtifactsResponse>(
-			`/public/artifacts?q=${encodeURIComponent(submitted)}&page=${page}&limit=${limit}`,
+			`/public/artifacts?q=${encodeURIComponent(submitted)}&sort=${encodeURIComponent(sort)}&page=${page}&limit=${limit}`,
 		)
 			.then((data) => {
 				if (active) {
@@ -47,7 +49,7 @@ export function PublicCatalog() {
 		return () => {
 			active = false;
 		};
-	}, [submitted, page, limit]);
+	}, [submitted, sort, page, limit]);
 
 	function search(event: FormEvent) {
 		event.preventDefault();
@@ -122,15 +124,32 @@ export function PublicCatalog() {
 
 			<p className="public-intro">公開が許可されたファイルを掲載しています。</p>
 
-			<form className="public-search" onSubmit={search}>
-				<input
-					aria-label="作品を検索"
-					value={query}
-					onChange={(e) => setQuery(e.target.value)}
-					placeholder="作品・作者・ファイル名・uploader.jpのURL"
-				/>
-				<button type="submit">検索</button>
-			</form>
+			<div className="public-toolbar">
+				<form className="public-search" onSubmit={search}>
+					<input
+						aria-label="作品を検索"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+						placeholder="作品・作者・ファイル名・uploader.jpのURL"
+					/>
+					<button type="submit">検索</button>
+				</form>
+				<label className="public-sort">
+					<span>並び順</span>
+					<select
+						value={sort}
+						onChange={(e) => {
+							setSort(e.target.value);
+							setPage(1);
+						}}
+					>
+						<option value="date_desc">投稿日時（新しい順）</option>
+						<option value="date_asc">投稿日時（古い順）</option>
+						<option value="title_asc">名前（A-Z）</option>
+						<option value="title_desc">名前（Z-A）</option>
+					</select>
+				</label>
+			</div>
 
 			{loading ? (
 				<p className="public-muted">読み込み中…</p>
@@ -148,7 +167,8 @@ export function PublicCatalog() {
 								</h2>
 								<p className="public-byline">
 									{item.creator_name || "作者不明"} · ファイル{" "}
-									{item.files.length} 件
+									{item.files.length} 件 · 投稿日{" "}
+									{date(item.uploaded_at || item.created_at)}
 								</p>
 								{item.description && (
 									<p className="public-description">{item.description}</p>

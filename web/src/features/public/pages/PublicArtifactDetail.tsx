@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { publicAPI } from "@/api/public";
 import { PageMeta } from "@/components/common/PageMeta";
 import { Pagination } from "@/components/common/Pagination";
+import { date } from "@/lib/format";
 import type { PublicArtifact } from "@/types/public";
 import { PublicFileRow } from "./PublicFileRow";
 
@@ -17,6 +18,8 @@ export function PublicArtifactDetail() {
 	const { id = "" } = useParams();
 
 	const [item, setItem] = useState<PublicArtifact | null>(null);
+	const [query, setQuery] = useState("");
+	const [submitted, setSubmitted] = useState("");
 	const [page, setPage] = useState(1);
 	const [limit, setLimit] = useState(20);
 	const [total, setTotal] = useState(0);
@@ -30,7 +33,7 @@ export function PublicArtifactDetail() {
 		setError("");
 
 		publicAPI<PublicArtifactDetailResponse>(
-			`/public/artifacts/${encodeURIComponent(id)}?page=${page}&limit=${limit}`,
+			`/public/artifacts/${encodeURIComponent(id)}?q=${encodeURIComponent(submitted)}&page=${page}&limit=${limit}`,
 		)
 			.then((data) => {
 				if (active) {
@@ -49,7 +52,13 @@ export function PublicArtifactDetail() {
 		return () => {
 			active = false;
 		};
-	}, [id, page, limit]);
+	}, [id, submitted, page, limit]);
+
+	function search(event: FormEvent) {
+		event.preventDefault();
+		setPage(1);
+		setSubmitted(query.trim());
+	}
 
 	if (loading && !item) {
 		return <p className="public-muted">読み込み中…</p>;
@@ -90,6 +99,8 @@ export function PublicArtifactDetail() {
 			<dl className="public-metadata">
 				<dt>作者</dt>
 				<dd>{item.creator_name || "不明"}</dd>
+				<dt>投稿日</dt>
+				<dd>{date(item.uploaded_at || item.created_at)}</dd>
 				<dt>元ページ</dt>
 				<dd>
 					<a href={item.source_url} target="_blank" rel="noreferrer">
@@ -104,12 +115,26 @@ export function PublicArtifactDetail() {
 
 			<h2 className="public-section-title">ファイル</h2>
 
+			<form className="public-search public-file-search" onSubmit={search}>
+				<input
+					aria-label="ファイルを検索"
+					value={query}
+					onChange={(e) => setQuery(e.target.value)}
+					placeholder="ファイル名・コメントで検索"
+				/>
+				<button type="submit">検索</button>
+			</form>
+
 			{error ? (
 				<p className="public-error">{error}</p>
 			) : loading ? (
 				<p className="public-muted">ファイルを読み込み中…</p>
 			) : item.files.length === 0 ? (
-				<p className="public-muted">公開できるファイルはありません。</p>
+				<p className="public-muted">
+					{submitted
+						? `「${submitted}」に一致するファイルはありません。`
+						: "公開できるファイルはありません。"}
+				</p>
 			) : (
 				<div className="public-file-list">
 					{item.files.map((file) => (
