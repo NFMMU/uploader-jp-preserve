@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { publicAPI } from "@/api/public";
-import { formatBytes } from "@/lib/format";
+import { date, formatBytes } from "@/lib/format";
 import type { PublicFile } from "@/types/public";
 
 export function PublicFileRow({
@@ -85,6 +85,9 @@ export function PublicFileRow({
 					<b>{file.original_filename}</b>
 				</Link>
 				<span>{formatBytes(file.size_bytes)}</span>
+				<span className="public-file-date">
+					{date(file.uploaded_at || file.created_at)}
+				</span>
 				{file.description && (
 					<p className="public-detail-description">{file.description}</p>
 				)}

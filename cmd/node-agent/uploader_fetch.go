@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	uploaderFetcherVersion          = "2026-11-16-description-import-1"
+	uploaderFetcherVersion          = "2026-11-30-uploaded-at-1"
 	maxAgentUploaderHTMLBytes       = 8 << 20
 	maxAgentSourceBytes       int64 = 5 << 30
 )
@@ -33,6 +33,7 @@ type fetchedUploaderFile struct {
 	MediaType           string
 	ArtifactDescription string
 	FileDescription     string
+	UploadedAt          *time.Time
 	Size                int64
 	FinalURL            string
 }
@@ -96,6 +97,7 @@ func fetchUploaderFileWithLimiter(ctx context.Context, sourceURL string, acceptT
 	var referer string
 	seenURLs := make(map[string]struct{})
 	var artifactDescription, fileDescription string
+	var uploadedAt *time.Time
 fetchLoop:
 	for range 4 {
 		loopKey := normalizedUploaderLoopKey(currentURL)
@@ -138,6 +140,7 @@ fetchLoop:
 				MediaType:           contentType,
 				ArtifactDescription: artifactDescription,
 				FileDescription:     fileDescription,
+				UploadedAt:          uploadedAt,
 				Size:                resp.ContentLength,
 				FinalURL:            resp.Request.URL.String(),
 			}, nil
@@ -160,6 +163,9 @@ fetchLoop:
 			pageArtifactDescription,
 			pageFileDescription,
 		)
+		if uploadedAt == nil {
+			uploadedAt = extractUploaderUploadedAt(doc)
+		}
 		pageText := strings.ToLower(htmlText(doc))
 		hasPassword := hasPasswordInput(doc) || strings.Contains(pageText, "ダウンロードパスワードの認証が必要") || strings.Contains(pageText, "パスワードを入力")
 		if hasPassword && password == "" {
@@ -243,6 +249,7 @@ fetchLoop:
 					MediaType:           contentType,
 					ArtifactDescription: artifactDescription,
 					FileDescription:     fileDescription,
+					UploadedAt:          uploadedAt,
 					Size:                resp.ContentLength,
 					FinalURL:            resp.Request.URL.String(),
 				}, nil
@@ -276,6 +283,9 @@ fetchLoop:
 				pageArtifactDescription,
 				pageFileDescription,
 			)
+			if uploadedAt == nil {
+				uploadedAt = extractUploaderUploadedAt(nextDoc)
+			}
 
 			nextPageText := strings.ToLower(htmlText(nextDoc))
 
@@ -403,6 +413,13 @@ func mergeUploaderDescriptions(currentArtifact, currentFile, nextArtifact, nextF
 
 func extractUploaderDescriptions(root *xhtml.Node) (artifactDescription, fileDescription string) {
 	return uploaderpage.ExtractDescriptions(root)
+}
+
+// extractUploaderUploadedAt reads the upload date from the "日時" row of the
+// download details table. The shared package keeps the JST parsing in one place
+// so the archive API can backfill older records the same way.
+func extractUploaderUploadedAt(root *xhtml.Node) *time.Time {
+	return uploaderpage.ExtractUploadedAt(root)
 }
 
 func attr(node *xhtml.Node, key string) string {

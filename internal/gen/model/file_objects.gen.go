@@ -32,6 +32,7 @@ type FileObject struct {
 	SourcePasswordEncrypted *string        `gorm:"column:source_password_encrypted;type:text" json:"source_password_encrypted"`
 	ReplacedByFileObjectID  *string        `gorm:"column:replaced_by_file_object_id;type:uuid" json:"replaced_by_file_object_id"`
 	ReplacedByUserID        *string        `gorm:"column:replaced_by_user_id;type:uuid" json:"replaced_by_user_id"`
+	UploadedAt              *time.Time     `gorm:"column:uploaded_at;type:timestamp with time zone" json:"uploaded_at"`
 }
 
 // TableName FileObject's table name

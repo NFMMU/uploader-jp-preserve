@@ -4,6 +4,7 @@ export type PublicFile = {
 	size_bytes: number;
 	media_type?: string;
 	description?: string;
+	uploaded_at?: string | null;
 	created_at: string;
 };
 
@@ -13,6 +14,7 @@ export type PublicArtifact = {
 	creator_name?: string;
 	source_url: string;
 	description?: string;
+	uploaded_at?: string | null;
 	created_at: string;
 	files: PublicFile[];
 };

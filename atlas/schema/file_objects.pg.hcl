@@ -63,6 +63,10 @@ table "file_objects" {
     null = false
     default = sql("now()")
   }
+  column "uploaded_at" {
+    type = timestamptz
+    null = true
+  }
   column "deletion_requested_at" {
     type = timestamptz
     null = true

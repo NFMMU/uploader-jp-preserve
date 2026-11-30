@@ -9,6 +9,7 @@ export type SourceDescriptionCounts = {
 	file_pages?: number;
 	artifacts_filled?: number;
 	files_filled?: number;
+	files_dated?: number;
 	skipped_password?: number;
 	skipped_manual_auth?: number;
 	failures?: number;
@@ -59,6 +60,7 @@ export function summarizeSourceDescriptionBackfill(
 		parts.push(`作品の説明 ${counts.artifacts_filled}件`);
 	if (counts.files_filled)
 		parts.push(`ファイルのコメント ${counts.files_filled}件`);
+	if (counts.files_dated) parts.push(`投稿日時 ${counts.files_dated}件`);
 	const base =
 		parts.length > 0
 			? `${parts.join("・")}を${status.dry_run ? "補完します（プレビュー）" : "補完しました"}`
