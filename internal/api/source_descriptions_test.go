@@ -33,7 +33,10 @@ func TestUploaderArtifactSourceURLCollapsesDownloadPages(t *testing.T) {
 		{"stored uploader root", "/blazeraptor", "/blazeraptor"},
 		{"absolute uu download", "https://uu.getuploader.com/blazeraptor/download/9", "https://uu.getuploader.com/blazeraptor"},
 		{"absolute ux download with query", "https://ux.getuploader.com/blazeraptor/download/9?step=2", "https://ux.getuploader.com/blazeraptor"},
-		{"other host is untouched", "https://www.uploader.jp/home/user", "https://www.uploader.jp/home/user"},
+		{"absolute uploader.jp download", "https://uploader.jp/blazeraptor/download/9", "https://uploader.jp/blazeraptor"},
+		{"absolute uploader.jp download with query", "https://uploader.jp/blazeraptor/download/9?x=1", "https://uploader.jp/blazeraptor"},
+		{"absolute uploader.jp uploader page is untouched", "https://uploader.jp/blazeraptor", "https://uploader.jp/blazeraptor"},
+		{"other host is untouched", "https://example.com/user/download/9", "https://example.com/user/download/9"},
 	}
 	for _, tc := range cases {
 		if got := uploaderArtifactSourceURL(tc.in); got != tc.want {
