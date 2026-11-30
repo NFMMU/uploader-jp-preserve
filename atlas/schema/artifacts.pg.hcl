@@ -38,6 +38,10 @@ table "artifacts" {
     type = timestamptz
     null = true
   }
+  column "published_at" {
+    type = timestamptz
+    null = true
+  }
   primary_key {
     columns = [column.id]
   }
@@ -54,5 +58,8 @@ table "artifacts" {
   }
   index "artifacts_deleted_at_idx" {
     columns = [column.deleted_at]
+  }
+  index "artifacts_published_at_idx" {
+    columns = [column.published_at]
   }
 }

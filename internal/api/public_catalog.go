@@ -29,6 +29,7 @@ type publicCatalogArtifact struct {
 	SourceURL   string              `json:"source_url"`
 	Description *string             `json:"description,omitempty"`
 	UploadedAt  *time.Time          `json:"uploaded_at,omitempty"`
+	PublishedAt *time.Time          `json:"published_at,omitempty"`
 	CreatedAt   time.Time           `json:"created_at"`
 	Files       []publicCatalogFile `json:"files"`
 }
@@ -121,6 +122,12 @@ func (s *Server) listPublicArtifacts(c *gin.Context) {
 	switch strings.TrimSpace(c.Query("sort")) {
 	case "date_asc":
 		order = artifactUploadedAtExpression + " ASC, artifacts.id ASC"
+	case "published_asc":
+		// Artifacts without a recorded publication date stay last in both
+		// directions; the archive only records dates from now on.
+		order = "artifacts.published_at ASC NULLS LAST, artifacts.id ASC"
+	case "published_desc":
+		order = "artifacts.published_at DESC NULLS LAST, artifacts.id ASC"
 	case "title_asc":
 		order = "artifacts.title ASC, artifacts.id ASC"
 	case "title_desc":
@@ -157,7 +164,8 @@ func (s *Server) listPublicArtifacts(c *gin.Context) {
 		items = append(items, publicCatalogArtifact{
 			ID: artifact.ID, Title: artifact.Title, CreatorName: artifact.CreatorName,
 			SourceURL: uploaderSourceURLForAccess(artifact.SourceURL), Description: artifact.Description,
-			UploadedAt: artifact.ArtifactUploadedAt, CreatedAt: artifact.CreatedAt, Files: files,
+			UploadedAt: artifact.ArtifactUploadedAt, PublishedAt: artifact.PublishedAt,
+			CreatedAt: artifact.CreatedAt, Files: files,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "page": page, "limit": limit, "total": total})
@@ -239,6 +247,7 @@ func (s *Server) getPublicArtifact(c *gin.Context) {
 			SourceURL:   artifact.SourceURL,
 			Description: artifact.Description,
 			UploadedAt:  s.publicArtifactUploadedAt(c, artifact.ID),
+			PublishedAt: artifact.PublishedAt,
 			CreatedAt:   artifact.CreatedAt,
 			Files:       files,
 		},

@@ -701,13 +701,31 @@ func (s *Server) updatePublicationFlag(c *gin.Context) {
 		}
 	}
 	actor, _ := hooks.CurrentUser(c)
-	if err := s.db.WithContext(c.Request.Context()).Model(&model.FileObject{}).Where("id = ?", file.ID).Update("public_download_enabled", *req.Enabled).Error; err != nil {
+	db := s.db.WithContext(c.Request.Context())
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.FileObject{}).Where("id = ?", file.ID).Update("public_download_enabled", *req.Enabled).Error; err != nil {
+			return err
+		}
+		if *req.Enabled {
+			return markArtifactPublishedAt(tx, file.ArtifactID)
+		}
+		return nil
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update publication flag"})
 		return
 	}
 	file.PublicDownloadEnabled = *req.Enabled
 	s.audit(c, &actor, "file_object", file.ID, "file_object.publication_flag.update", "success", req.Reason)
 	c.JSON(http.StatusOK, gin.H{"file": file})
+}
+
+// markArtifactPublishedAt records when an artifact first became publicly
+// available. Later unpublish/republish cycles keep the original timestamp, and
+// artifacts published before the column existed stay NULL.
+func markArtifactPublishedAt(tx *gorm.DB, artifactID string) error {
+	return tx.Model(&model.Artifact{}).
+		Where("id = ? AND published_at IS NULL", artifactID).
+		Update("published_at", time.Now().UTC()).Error
 }
 
 func (s *Server) exportCatalog(c *gin.Context) {

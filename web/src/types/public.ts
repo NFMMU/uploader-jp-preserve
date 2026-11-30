@@ -15,6 +15,7 @@ export type PublicArtifact = {
 	source_url: string;
 	description?: string;
 	uploaded_at?: string | null;
+	published_at?: string | null;
 	created_at: string;
 	files: PublicFile[];
 };

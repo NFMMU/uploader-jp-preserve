@@ -36,6 +36,7 @@ func newArtifact(db *gorm.DB, opts ...gen.DOOption) artifact {
 	_artifact.CreatedAt = field.NewTime(tableName, "created_at")
 	_artifact.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_artifact.DeletedAt = field.NewField(tableName, "deleted_at")
+	_artifact.PublishedAt = field.NewTime(tableName, "published_at")
 
 	_artifact.fillFieldMap()
 
@@ -54,6 +55,7 @@ type artifact struct {
 	CreatedAt   field.Time
 	UpdatedAt   field.Time
 	DeletedAt   field.Field
+	PublishedAt field.Time
 
 	fieldMap map[string]field.Expr
 }
@@ -78,6 +80,7 @@ func (a *artifact) updateTableName(table string) *artifact {
 	a.CreatedAt = field.NewTime(table, "created_at")
 	a.UpdatedAt = field.NewTime(table, "updated_at")
 	a.DeletedAt = field.NewField(table, "deleted_at")
+	a.PublishedAt = field.NewTime(table, "published_at")
 
 	a.fillFieldMap()
 
@@ -102,7 +105,7 @@ func (a *artifact) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (a *artifact) fillFieldMap() {
-	a.fieldMap = make(map[string]field.Expr, 8)
+	a.fieldMap = make(map[string]field.Expr, 9)
 	a.fieldMap["id"] = a.ID
 	a.fieldMap["title"] = a.Title
 	a.fieldMap["creator_name"] = a.CreatorName
@@ -111,6 +114,7 @@ func (a *artifact) fillFieldMap() {
 	a.fieldMap["created_at"] = a.CreatedAt
 	a.fieldMap["updated_at"] = a.UpdatedAt
 	a.fieldMap["deleted_at"] = a.DeletedAt
+	a.fieldMap["published_at"] = a.PublishedAt
 }
 
 func (a artifact) clone(db *gorm.DB) artifact {

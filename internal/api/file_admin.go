@@ -206,6 +206,11 @@ func (s *Server) bulkFileAction(c *gin.Context) {
 				if err := tx.Model(&model.FileObject{}).Where("id = ?", file.ID).Update("public_download_enabled", *req.Enabled).Error; err != nil {
 					return err
 				}
+				if *req.Enabled {
+					if err := markArtifactPublishedAt(tx, file.ArtifactID); err != nil {
+						return err
+					}
+				}
 			}
 			changed = append(changed, id)
 		}
