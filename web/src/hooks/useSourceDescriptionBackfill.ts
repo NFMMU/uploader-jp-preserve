@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Obj } from "@/types/common";
+import { createBackfillRunGuard } from "./backfillRunGuard";
 
 type Api = (path: string, opts?: RequestInit) => Promise<Obj>;
 
@@ -86,10 +87,10 @@ export function useSourceDescriptionBackfill(
 	const [note, setNote] = useState("");
 	const timer = useRef<number | undefined>(undefined);
 	const alive = useRef(true);
-	// currentRun ties every poll to the run it was started for. Responses for an
-	// older run must never change the screen while a newer run is active.
-	const currentRun = useRef("");
-	const started = useRef(false);
+	// The guard ties every poll to the run that owns the screen. A start click
+	// claims it before the POST resolves, so a late response from the previous
+	// run cannot change the state while the new run is starting.
+	const guard = useRef(createBackfillRunGuard()).current;
 	// Refs keep the mount-time restore effect free of changing dependencies.
 	const apiRef = useRef(api);
 	apiRef.current = api;
@@ -108,7 +109,7 @@ export function useSourceDescriptionBackfill(
 				signal: controller.signal,
 			})) as SourceDescriptionStatus;
 			window.clearTimeout(requestTimeout);
-			if (!alive.current || currentRun.current !== runId) return;
+			if (!alive.current || !guard.accepts(runId)) return;
 			if (next.status === "unknown") {
 				// The server no longer knows this run (for example after a restart).
 				// Stop polling instead of waiting for the deadline.
@@ -135,7 +136,7 @@ export function useSourceDescriptionBackfill(
 			}
 		} catch (error) {
 			window.clearTimeout(requestTimeout);
-			if (!alive.current || currentRun.current !== runId) return;
+			if (!alive.current || !guard.accepts(runId)) return;
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
 			notify(
@@ -143,7 +144,7 @@ export function useSourceDescriptionBackfill(
 			);
 			return;
 		}
-		if (!alive.current || currentRun.current !== runId) return;
+		if (!alive.current || !guard.accepts(runId)) return;
 		if (Date.now() > deadline) {
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
@@ -159,6 +160,9 @@ export function useSourceDescriptionBackfill(
 	};
 	pollRef.current = poll;
 
+	// The run guard is a stable ref; adding its methods as dependencies would
+	// re-run the restore on every render.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: guard is a stable ref
 	useEffect(() => {
 		alive.current = true;
 		// Restore the server-side state so a reload neither hides a running job nor
@@ -176,11 +180,11 @@ export function useSourceDescriptionBackfill(
 				)) as SourceDescriptionStatus;
 				window.clearTimeout(requestTimeout);
 				// A start click or a newer restore already owns the screen.
-				if (!alive.current || started.current || currentRun.current !== "") {
+				if (!alive.current || !guard.restoreAllowed()) {
 					return;
 				}
 				if (current.status === "running" && current.run_id) {
-					currentRun.current = current.run_id;
+					guard.adopt(current.run_id);
 					setStatus(current);
 					setRunning(true);
 					pollRef.current(current.run_id, Date.now() + POLL_WINDOW_MS);
@@ -204,9 +208,9 @@ export function useSourceDescriptionBackfill(
 
 	const start = async (options?: { dryRun?: boolean }) => {
 		if (running) return;
-		// Claim the screen immediately: a restore response that lands after this
-		// click must not start monitoring an older run.
-		started.current = true;
+		// Claim the screen immediately: monitors and restore responses that land
+		// after this click, including while the POST is in flight, are ignored.
+		guard.beginStart();
 		window.clearTimeout(timer.current);
 		setRunning(true);
 		setStatus(null);
@@ -240,7 +244,7 @@ export function useSourceDescriptionBackfill(
 						: "説明の再取得を開始しました",
 				);
 			}
-			currentRun.current = runId;
+			guard.adopt(runId);
 			poll(runId, Date.now() + POLL_WINDOW_MS);
 		} catch (error) {
 			if (!alive.current) return;
