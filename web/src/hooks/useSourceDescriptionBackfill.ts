@@ -94,11 +94,11 @@ export function useSourceDescriptionBackfill(
 	// Refs keep the mount-time restore effect free of changing dependencies.
 	const apiRef = useRef(api);
 	apiRef.current = api;
-	const pollRef = useRef<(runId: string, deadline: number) => Promise<void>>(
-		async () => {},
-	);
+	const pollRef = useRef<
+		(runId: string, deadline: number, generation: number) => Promise<void>
+	>(async () => {});
 
-	const poll = async (runId: string, deadline: number) => {
+	const poll = async (runId: string, deadline: number, gen: number) => {
 		const controller = new AbortController();
 		const requestTimeout = window.setTimeout(() => controller.abort(), 10_000);
 		try {
@@ -109,7 +109,7 @@ export function useSourceDescriptionBackfill(
 				signal: controller.signal,
 			})) as SourceDescriptionStatus;
 			window.clearTimeout(requestTimeout);
-			if (!alive.current || !guard.accepts(runId)) return;
+			if (!alive.current || !guard.accepts(runId, gen)) return;
 			if (next.status === "unknown") {
 				// The server no longer knows this run (for example after a restart).
 				// Stop polling instead of waiting for the deadline.
@@ -136,7 +136,7 @@ export function useSourceDescriptionBackfill(
 			}
 		} catch (error) {
 			window.clearTimeout(requestTimeout);
-			if (!alive.current || !guard.accepts(runId)) return;
+			if (!alive.current || !guard.accepts(runId, gen)) return;
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
 			notify(
@@ -144,7 +144,7 @@ export function useSourceDescriptionBackfill(
 			);
 			return;
 		}
-		if (!alive.current || !guard.accepts(runId)) return;
+		if (!alive.current || !guard.accepts(runId, gen)) return;
 		if (Date.now() > deadline) {
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
@@ -154,7 +154,7 @@ export function useSourceDescriptionBackfill(
 			return;
 		}
 		timer.current = window.setTimeout(
-			() => poll(runId, deadline),
+			() => poll(runId, deadline, gen),
 			POLL_INTERVAL_MS,
 		);
 	};
@@ -184,10 +184,11 @@ export function useSourceDescriptionBackfill(
 					return;
 				}
 				if (current.status === "running" && current.run_id) {
-					guard.adopt(current.run_id);
+					const gen = guard.generation();
+					guard.adopt(current.run_id, gen);
 					setStatus(current);
 					setRunning(true);
-					pollRef.current(current.run_id, Date.now() + POLL_WINDOW_MS);
+					pollRef.current(current.run_id, Date.now() + POLL_WINDOW_MS, gen);
 				} else if (
 					current.status === "completed" ||
 					current.status === "failed"
@@ -210,7 +211,8 @@ export function useSourceDescriptionBackfill(
 		if (running) return;
 		// Claim the screen immediately: monitors and restore responses that land
 		// after this click, including while the POST is in flight, are ignored.
-		guard.beginStart();
+		// The generation also separates two monitors that share a run id.
+		const gen = guard.beginStart();
 		window.clearTimeout(timer.current);
 		setRunning(true);
 		setStatus(null);
@@ -244,8 +246,8 @@ export function useSourceDescriptionBackfill(
 						: "説明の再取得を開始しました",
 				);
 			}
-			guard.adopt(runId);
-			poll(runId, Date.now() + POLL_WINDOW_MS);
+			guard.adopt(runId, gen);
+			poll(runId, Date.now() + POLL_WINDOW_MS, gen);
 		} catch (error) {
 			if (!alive.current) return;
 			setRunning(false);
