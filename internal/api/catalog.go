@@ -18,6 +18,7 @@ import (
 
 	"github.com/nfmmu/uploader-archive/internal/gen/model"
 	"github.com/nfmmu/uploader-archive/internal/hooks"
+	"github.com/nfmmu/uploader-archive/internal/uploaderpage"
 )
 
 var preservationStatuses = map[string]bool{
@@ -782,33 +783,7 @@ func uploaderSourceURLForStorage(raw string) (string, error) {
 // Both the stored relative form and an absolute URL are accepted, so callers
 // never fetch a download page when they want the uploader page.
 func uploaderArtifactSourceURL(stored string) string {
-	if strings.HasPrefix(stored, "/") {
-		parts := strings.Split(strings.Trim(stored, "/"), "/")
-		if len(parts) > 0 && parts[0] != "" {
-			return "/" + parts[0]
-		}
-		return stored
-	}
-	u, err := url.Parse(strings.TrimSpace(stored))
-	if err != nil || u.Scheme == "" || u.Hostname() == "" || !isAllowedUploaderHost(u.Hostname()) {
-		return stored
-	}
-	segments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
-	if len(segments) == 0 || segments[0] == "" {
-		return stored
-	}
-	// Any "download" segment marks a file page. Keep the path before it so an
-	// absolute download URL never masquerades as the uploader page.
-	for i, segment := range segments {
-		if i > 0 && strings.EqualFold(segment, "download") {
-			return u.Scheme + "://" + u.Host + "/" + strings.Join(segments[:i], "/")
-		}
-	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host != "ux.getuploader.com" && host != "uu.getuploader.com" {
-		return stored
-	}
-	return u.Scheme + "://" + u.Host + "/" + segments[0]
+	return uploaderpage.ArtifactPageURL(stored)
 }
 
 // uploaderSourceURLForAccess expands a stored path for HTTP requests and links.

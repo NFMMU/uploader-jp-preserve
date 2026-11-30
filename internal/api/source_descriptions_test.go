@@ -4,11 +4,11 @@ import "testing"
 
 func TestSourceDescriptionBackfillIsSingleFlight(t *testing.T) {
 	s := &Server{}
-	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, 10, "", backfillTargetAll)
+	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, false, 10, "", backfillTargetAll)
 	if !started || runID == "" {
 		t.Fatalf("first start: runID=%q started=%v", runID, started)
 	}
-	secondRunID, secondStarted := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "", backfillTargetUploadedAt)
+	secondRunID, secondStarted := s.startSourceDescriptionBackfill("admin@example.com", false, false, 0, "", backfillTargetUploadedAt)
 	if secondStarted {
 		t.Fatal("a second backfill started while the first is running")
 	}
@@ -25,7 +25,7 @@ func TestSourceDescriptionBackfillIsSingleFlight(t *testing.T) {
 
 func TestSourceDescriptionBackfillSnapshotReportsTarget(t *testing.T) {
 	s := &Server{}
-	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, 0, "", backfillTargetUploadedAt)
+	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, false, 0, "", backfillTargetUploadedAt)
 	if !started {
 		t.Fatal("backfill did not start")
 	}
@@ -58,7 +58,7 @@ func TestUploaderArtifactSourceURLCollapsesDownloadPages(t *testing.T) {
 
 func TestSourceDescriptionBackfillSnapshotReportsResult(t *testing.T) {
 	s := &Server{}
-	runID, _ := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "", backfillTargetAll)
+	runID, _ := s.startSourceDescriptionBackfill("admin@example.com", false, false, 0, "", backfillTargetAll)
 	s.finishSourceDescriptionBackfill(runID, sourceDescriptionBackfillCounts{ArtifactsFilled: 3, FilesFilled: 5}, nil)
 	snapshot := s.sourceDescriptionSnapshot(runID)
 	if got := snapshot["status"]; got != "completed" {
@@ -73,5 +73,40 @@ func TestSourceDescriptionBackfillSnapshotReportsResult(t *testing.T) {
 	}
 	if _, ok := snapshot["finished_at"]; !ok {
 		t.Fatal("finished_at is missing")
+	}
+}
+
+func TestSourceDescriptionBackfillSnapshotReportsOverwrite(t *testing.T) {
+	s := &Server{}
+	runID, started := s.startSourceDescriptionBackfill("admin@example.com", false, true, 0, "", backfillTargetAll)
+	if !started {
+		t.Fatal("backfill did not start")
+	}
+	if got := s.sourceDescriptionSnapshot(runID)["overwrite"]; got != true {
+		t.Fatalf("overwrite = %v, want true", got)
+	}
+}
+
+func TestDescriptionDiffers(t *testing.T) {
+	empty := ""
+	existing := "古い説明"
+	cases := []struct {
+		name    string
+		current *string
+		next    string
+		want    bool
+	}{
+		{"nil to text", nil, "新しい説明", true},
+		{"nil to spaces", nil, "   ", true},
+		{"same text", &existing, "古い説明", false},
+		{"different text", &existing, "新しい説明", true},
+		{"blank to text", &empty, " 新しい説明 ", true},
+		// The real update compares with IS DISTINCT FROM, so whitespace counts.
+		{"whitespace-only difference", &existing, "古い説明 ", true},
+	}
+	for _, tc := range cases {
+		if got := descriptionDiffers(tc.current, tc.next); got != tc.want {
+			t.Errorf("%s: descriptionDiffers(%v, %q) = %v, want %v", tc.name, tc.current, tc.next, got, tc.want)
+		}
 	}
 }

@@ -59,6 +59,7 @@ type sourceDescriptionBackfillState struct {
 	Actor        string
 	Target       string
 	DryRun       bool
+	Overwrite    bool
 	Limit        int
 	Total        int
 	Processed    int
@@ -70,11 +71,13 @@ type sourceDescriptionBackfillState struct {
 	RecentErrors []string
 }
 
-// backfillSourceDescriptions starts a one-shot pass over records whose
-// description is empty, re-reading the uploader.jp pages they came from.
+// backfillSourceDescriptions starts a one-shot pass over records, re-reading
+// the uploader.jp pages they came from. It fills blank descriptions by default;
+// the overwrite option replaces existing ones as well.
 func (s *Server) backfillSourceDescriptions(c *gin.Context) {
 	var req struct {
 		DryRun     bool   `json:"dry_run"`
+		Overwrite  bool   `json:"overwrite"`
 		Limit      int    `json:"limit" binding:"omitempty,min=0,max=10000"`
 		ArtifactID string `json:"artifact_id" binding:"omitempty,uuid"`
 		Target     string `json:"target" binding:"omitempty,oneof=all descriptions uploaded_at"`
@@ -92,7 +95,7 @@ func (s *Server) backfillSourceDescriptions(c *gin.Context) {
 	if ok {
 		actorRecord = &actor
 	}
-	runID, started := s.startSourceDescriptionBackfill(actor.Email, req.DryRun, req.Limit, req.ArtifactID, target)
+	runID, started := s.startSourceDescriptionBackfill(actor.Email, req.DryRun, req.Overwrite, req.Limit, req.ArtifactID, target)
 	if !started {
 		c.JSON(http.StatusAccepted, gin.H{
 			"run_id": runID,
@@ -101,7 +104,7 @@ func (s *Server) backfillSourceDescriptions(c *gin.Context) {
 		})
 		return
 	}
-	go s.executeSourceDescriptionBackfill(runID, req.DryRun, req.Limit, req.ArtifactID, target, actorRecord)
+	go s.executeSourceDescriptionBackfill(runID, req.DryRun, req.Overwrite, req.Limit, req.ArtifactID, target, actorRecord)
 	c.JSON(http.StatusAccepted, gin.H{"run_id": runID, "status": "running"})
 }
 
@@ -109,7 +112,7 @@ func (s *Server) sourceDescriptionBackfillStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, s.sourceDescriptionSnapshot(c.Query("run_id")))
 }
 
-func (s *Server) startSourceDescriptionBackfill(actor string, dryRun bool, limit int, artifactID, target string) (string, bool) {
+func (s *Server) startSourceDescriptionBackfill(actor string, dryRun, overwrite bool, limit int, artifactID, target string) (string, bool) {
 	s.sourceDescMu.Lock()
 	defer s.sourceDescMu.Unlock()
 	if s.sourceDescState.Running {
@@ -122,6 +125,7 @@ func (s *Server) startSourceDescriptionBackfill(actor string, dryRun bool, limit
 		Actor:     actor,
 		Target:    target,
 		DryRun:    dryRun,
+		Overwrite: overwrite,
 		Limit:     limit,
 		StartedAt: time.Now().UTC(),
 	}
@@ -171,6 +175,7 @@ func (s *Server) sourceDescriptionSnapshot(runID string) gin.H {
 		"run_id":     st.RunID,
 		"target":     st.Target,
 		"dry_run":    st.DryRun,
+		"overwrite":  st.Overwrite,
 		"limit":      st.Limit,
 		"total":      st.Total,
 		"processed":  st.Processed,
@@ -194,8 +199,9 @@ func (s *Server) sourceDescriptionSnapshot(runID string) gin.H {
 }
 
 // executeSourceDescriptionBackfill reads the uploader.jp pages of artifacts and
-// files whose requested field is still empty and fills only the blank fields.
-func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, limit int, artifactID, target string, actor *model.User) {
+// files and writes the requested fields. By default only blank fields are
+// filled; overwrite replaces descriptions that already have a value.
+func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun, overwrite bool, limit int, artifactID, target string, actor *model.User) {
 	ctx, cancel := context.WithTimeout(context.Background(), sourceDescriptionBackfillTimeout)
 	defer cancel()
 
@@ -215,13 +221,15 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 	var artifacts []model.Artifact
 	if wantsDescriptions {
 		artifactQuery := s.db.WithContext(ctx).
-			Where("(description IS NULL OR btrim(description) = '')").
 			Where("btrim(source_url) <> ''")
+		if !overwrite {
+			artifactQuery = artifactQuery.Where("(description IS NULL OR btrim(description) = '')")
+		}
 		if artifactID != "" {
 			artifactQuery = artifactQuery.Where("id = ?", artifactID)
 		}
 		if err := artifactQuery.Order("created_at").Find(&artifacts).Error; err != nil {
-			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, target, actor)
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, overwrite, 0, target, actor)
 			return
 		}
 	}
@@ -229,10 +237,13 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 	fileQuery := s.db.WithContext(ctx).
 		Where("source_url IS NOT NULL AND btrim(source_url) <> ''").
 		Where("deleted_at IS NULL AND deletion_requested_at IS NULL")
-	switch target {
-	case backfillTargetUploadedAt:
+	switch {
+	case target == backfillTargetUploadedAt:
 		fileQuery = fileQuery.Where("uploaded_at IS NULL")
-	case backfillTargetDescriptions:
+	case overwrite:
+		// Every file is re-read for its description. The upload date still only
+		// fills blanks, so no additional filter is needed here.
+	case target == backfillTargetDescriptions:
 		fileQuery = fileQuery.Where("(description IS NULL OR btrim(description) = '')")
 	default:
 		fileQuery = fileQuery.Where("(description IS NULL OR btrim(description) = '' OR uploaded_at IS NULL)")
@@ -241,16 +252,16 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		fileQuery = fileQuery.Where("artifact_id = ?", artifactID)
 	}
 	if err := fileQuery.Order("created_at").Find(&files).Error; err != nil {
-		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"), dryRun, 0, target, actor)
+		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"), dryRun, overwrite, 0, target, actor)
 		return
 	}
 
 	blankArtifacts := map[string]bool{}
-	if wantsDescriptions {
+	if wantsDescriptions && !overwrite {
 		var err error
 		blankArtifacts, err = s.blankArtifactIDs(ctx)
 		if err != nil {
-			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, target, actor)
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, overwrite, 0, target, actor)
 			return
 		}
 	}
@@ -294,12 +305,16 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 			recordFailure(label + ": " + err.Error())
 		case artifactDescription != "":
 			if dryRun {
-				if blankArtifacts[artifact.ID] {
+				if overwrite {
+					if descriptionDiffers(artifact.Description, artifactDescription) {
+						counts.ArtifactsFilled++
+					}
+				} else if blankArtifacts[artifact.ID] {
 					counts.ArtifactsFilled++
 					delete(blankArtifacts, artifact.ID)
 				}
 			} else {
-				changed, updateErr := s.fillBlankArtifactDescription(ctx, artifact.ID, artifactDescription)
+				changed, updateErr := s.saveArtifactDescription(ctx, artifact.ID, artifactDescription, overwrite)
 				if updateErr != nil {
 					recordFailure(label + ": 説明を保存できませんでした")
 				} else if changed {
@@ -346,13 +361,17 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		default:
 			if wantsDescriptions && fileDescription != "" {
 				if dryRun {
-					// The real run only fills blank descriptions, so a file whose
-					// description is already set must not be previewed as filled.
-					if file.Description == nil || strings.TrimSpace(*file.Description) == "" {
+					if overwrite {
+						if descriptionDiffers(file.Description, fileDescription) {
+							counts.FilesFilled++
+						}
+					} else if file.Description == nil || strings.TrimSpace(*file.Description) == "" {
+						// The blank-only run cannot touch a file that already has a
+						// description, so it must not be previewed as filled.
 						counts.FilesFilled++
 					}
 				} else {
-					changed, updateErr := s.fillBlankFileDescription(ctx, file.ID, fileDescription)
+					changed, updateErr := s.saveFileDescription(ctx, file.ID, fileDescription, overwrite)
 					if updateErr != nil {
 						recordFailure(label + ": コメントを保存できませんでした")
 					} else if changed {
@@ -376,13 +395,13 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		s.reportBackfillCounts(runID, counts)
 	}
 
-	s.finalizeSourceDescriptionBackfill(runID, counts, ctx.Err(), dryRun, processed, target, actor)
+	s.finalizeSourceDescriptionBackfill(runID, counts, ctx.Err(), dryRun, overwrite, processed, target, actor)
 }
 
 // finalizeSourceDescriptionBackfill records the terminal state and writes the
 // audit entry. Every exit path of the run goes through it so a failure while
 // loading targets still leaves a trace.
-func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun bool, processed int, target string, actor *model.User) {
+func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun, overwrite bool, processed int, target string, actor *model.User) {
 	if target == "" {
 		target = backfillTargetAll
 	}
@@ -391,12 +410,12 @@ func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDe
 	if runErr != nil || counts.Failures > 0 {
 		result = "partial"
 	}
-	reason := fmt.Sprintf("target=%s dry_run=%t artifacts_filled=%d files_filled=%d files_dated=%d skipped_password=%d skipped_manual_auth=%d failures=%d processed=%d",
-		target, dryRun, counts.ArtifactsFilled, counts.FilesFilled, counts.FilesDated, counts.SkippedPassword, counts.SkippedManualAuth, counts.Failures, processed)
+	reason := fmt.Sprintf("target=%s dry_run=%t overwrite=%t artifacts_filled=%d files_filled=%d files_dated=%d skipped_password=%d skipped_manual_auth=%d failures=%d processed=%d",
+		target, dryRun, overwrite, counts.ArtifactsFilled, counts.FilesFilled, counts.FilesDated, counts.SkippedPassword, counts.SkippedManualAuth, counts.Failures, processed)
 	s.audit(nil, actor, "system", runID, "source_description.backfill", result, &reason)
 	if s.logger != nil {
 		s.logger.Info("source_description_backfill_finished",
-			"run_id", runID, "target", target, "dry_run", dryRun, "artifacts_filled", counts.ArtifactsFilled,
+			"run_id", runID, "target", target, "dry_run", dryRun, "overwrite", overwrite, "artifacts_filled", counts.ArtifactsFilled,
 			"files_filled", counts.FilesFilled, "files_dated", counts.FilesDated,
 			"skipped_password", counts.SkippedPassword,
 			"skipped_manual_auth", counts.SkippedManualAuth, "failures", counts.Failures)
@@ -421,6 +440,41 @@ func (s *Server) reportBackfillCounts(runID string, counts sourceDescriptionBack
 	s.updateSourceDescriptionState(runID, func(st *sourceDescriptionBackfillState) {
 		st.Counts = counts
 	})
+}
+
+// saveArtifactDescription writes the artifact description. An overwrite run
+// also replaces an existing value, but only when the text actually differs so a
+// rerun does not report every page as changed.
+func (s *Server) saveArtifactDescription(ctx context.Context, id, description string, overwrite bool) (bool, error) {
+	if !overwrite {
+		return s.fillBlankArtifactDescription(ctx, id, description)
+	}
+	result := s.db.WithContext(ctx).Model(&model.Artifact{}).
+		Where("id = ? AND description IS DISTINCT FROM ?", id, description).
+		Update("description", description)
+	return result.RowsAffected > 0, result.Error
+}
+
+// saveFileDescription is saveArtifactDescription for a file's comment.
+func (s *Server) saveFileDescription(ctx context.Context, id, description string, overwrite bool) (bool, error) {
+	if !overwrite {
+		return s.fillBlankFileDescription(ctx, id, description)
+	}
+	result := s.db.WithContext(ctx).Model(&model.FileObject{}).
+		Where("id = ? AND description IS DISTINCT FROM ?", id, description).
+		Update("description", description)
+	return result.RowsAffected > 0, result.Error
+}
+
+// descriptionDiffers reports whether writing next would change the stored text.
+// It compares exactly like the overwrite update's "IS DISTINCT FROM", so a dry
+// run never reports zero changes while the real run would still rewrite a value
+// that differs only in whitespace.
+func descriptionDiffers(current *string, next string) bool {
+	if current == nil {
+		return next != ""
+	}
+	return *current != next
 }
 
 func (s *Server) fillBlankArtifactDescription(ctx context.Context, id, description string) (bool, error) {
@@ -548,7 +602,7 @@ func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password
 	if hasCaptcha(doc, strings.ToLower(htmlText(doc))) {
 		return "", "", nil, errUploaderPageNeedsManualAuth
 	}
-	artifactDescription, fileDescription = uploaderpage.ExtractDescriptions(doc)
+	artifactDescription, fileDescription = uploaderpage.ExtractDescriptions(doc, uploaderpage.IsFilePageURL(pageURL.String()))
 	uploadedAt = uploaderpage.ExtractUploadedAt(doc)
 	return artifactDescription, fileDescription, uploadedAt, nil
 }

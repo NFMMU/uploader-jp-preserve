@@ -31,6 +31,7 @@ export type SourceDescriptionStatus = {
 	run_id?: string;
 	target?: string;
 	dry_run?: boolean;
+	overwrite?: boolean;
 	total?: number;
 	processed?: number;
 	current?: string;
@@ -70,18 +71,26 @@ export function summarizeSourceDescriptionBackfill(
 		return `${label}の再取得に失敗しました: ${status.error || "不明なエラー"}`;
 	}
 	const counts = status.counts || {};
+	// The overwrite option only replaces descriptions; an uploaded_at run still
+	// only fills blanks, so each item gets its own verb.
+	const verb =
+		status.overwrite && status.target !== "uploaded_at" ? "上書き" : "補完";
+	const outcome = status.dry_run ? "します（プレビュー）" : "しました";
 	const parts: string[] = [];
 	if (counts.artifacts_filled)
-		parts.push(`作品の説明 ${counts.artifacts_filled}件`);
+		parts.push(`作品の説明 ${counts.artifacts_filled}件を${verb}${outcome}`);
 	if (counts.files_filled)
-		parts.push(`ファイルのコメント ${counts.files_filled}件`);
-	if (counts.files_dated) parts.push(`投稿日時 ${counts.files_dated}件`);
+		parts.push(
+			`ファイルのコメント ${counts.files_filled}件を${verb}${outcome}`,
+		);
+	if (counts.files_dated)
+		parts.push(`投稿日時 ${counts.files_dated}件を補完${outcome}`);
 	const base =
 		parts.length > 0
-			? `${parts.join("・")}を${status.dry_run ? "補完します（プレビュー）" : "補完しました"}`
+			? parts.join("・")
 			: status.dry_run
-				? `補完できる${label}はありませんでした（プレビュー）`
-				: `新しく補完した${label}はありませんでした`;
+				? `${verb}できる${label}はありませんでした（プレビュー）`
+				: `新しく${verb}した${label}はありませんでした`;
 	const extras: string[] = [];
 	if (counts.skipped_password)
 		extras.push(`パスワード要 ${counts.skipped_password}件`);
@@ -226,10 +235,15 @@ export function useSourceDescriptionBackfill(
 
 	const start = async (options?: {
 		dryRun?: boolean;
+		overwrite?: boolean;
 		target?: SourceDescriptionTarget;
 	}) => {
 		if (running) return;
 		const label = backfillLabel(options?.target);
+		// Overwrite never applies to the upload date. Do not send it for an
+		// uploaded_at-only run, even when the checkbox was left on.
+		const overwrite =
+			Boolean(options?.overwrite) && options?.target !== "uploaded_at";
 		// Claim the screen immediately: monitors and restore responses that land
 		// after this click, including while the POST is in flight, are ignored.
 		// The generation also separates two monitors that share a run id.
@@ -249,6 +263,7 @@ export function useSourceDescriptionBackfill(
 				signal: controller.signal,
 				body: JSON.stringify({
 					dry_run: Boolean(options?.dryRun),
+					overwrite,
 					target: options?.target ?? "all",
 				}),
 			});
@@ -277,10 +292,18 @@ export function useSourceDescriptionBackfill(
 						: "再取得は実行中です（完了を待機します）",
 				);
 			} else {
+				const scope =
+					options?.target === "descriptions" ? label : "説明・コメント";
+				const dates =
+					options?.target === "descriptions" ? "" : "（投稿日時は空欄を補完）";
 				notify(
 					options?.dryRun
-						? `${label}の再取得をプレビューします（書き込みなし）`
-						: `${label}の再取得を開始しました`,
+						? overwrite
+							? `${scope}を既存の値も含めて上書きするプレビューを実行します（書き込みなし）${dates}`
+							: `${label}の再取得をプレビューします（書き込みなし）`
+						: overwrite
+							? `${scope}を既存の値も含めて上書きします${dates}`
+							: `${label}の再取得を開始しました`,
 				);
 			}
 			guard.adopt(runId, gen);
