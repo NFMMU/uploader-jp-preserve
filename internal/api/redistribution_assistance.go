@@ -360,7 +360,10 @@ func (s *Server) ingestPublicRequestUpload(c *gin.Context) {
 			if err := lockUploaderArtifactRoots(tx, artifactSourceURL); err != nil {
 				return err
 			}
-			if err := tx.Where("source_url = ?", artifactSourceURL).Order("created_at ASC").First(&artifact).Error; err != nil {
+			// Reuse only a live artifact; SHARE keeps a concurrent soft delete
+			// from committing between this lookup and the file insert.
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+				Where("source_url = ?", artifactSourceURL).Order("created_at ASC").First(&artifact).Error; err != nil {
 				if !errors.Is(err, gorm.ErrRecordNotFound) {
 					return err
 				}

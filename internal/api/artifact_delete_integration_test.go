@@ -21,6 +21,10 @@ func deleteArtifactTestServer(t *testing.T) *Server {
 	if err := db.AutoMigrate(&model.User{}, &model.AuditLog{}, &model.Artifact{}, &model.FileObject{}); err != nil {
 		t.Fatal(err)
 	}
+	// AutoMigrate cannot express the partial unique index, so mirror the
+	// migration in the synthetic schema and exercise the real constraint.
+	catalogExec(t, db, `CREATE UNIQUE INDEX artifacts_getuploader_source_path_uidx
+		ON artifacts (source_url) WHERE source_url LIKE '/%' AND deleted_at IS NULL`)
 	return &Server{db: db, logger: slog.Default()}
 }
 
@@ -208,5 +212,82 @@ func TestCreateArtifactAfterDeletionIntegration(t *testing.T) {
 	}
 	if recreated.ID == created.ID {
 		t.Fatal("a deleted artifact was reused instead of creating a new one")
+	}
+}
+
+func TestArtifactSourceURLUniquenessIntegration(t *testing.T) {
+	db, _ := catalogTestDB(t)
+	if err := db.AutoMigrate(&model.Artifact{}); err != nil {
+		t.Fatal(err)
+	}
+	catalogExec(t, db, `CREATE UNIQUE INDEX artifacts_getuploader_source_path_uidx
+		ON artifacts (source_url) WHERE source_url LIKE '/%' AND deleted_at IS NULL`)
+
+	active := model.Artifact{Title: "first", SourceURL: "/synthetic-unique"}
+	if err := db.Create(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The unique violation aborts the enclosing statement, so isolate it in a
+	// savepoint and keep using the test transaction afterwards.
+	duplicateErr := db.Transaction(func(inner *gorm.DB) error {
+		return inner.Create(&model.Artifact{Title: "duplicate", SourceURL: "/synthetic-unique"}).Error
+	})
+	if duplicateErr == nil {
+		t.Fatal("a duplicate active source_url was accepted")
+	}
+
+	if err := db.Delete(&active).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Artifact{Title: "re-registered", SourceURL: "/synthetic-unique"}).Error; err != nil {
+		t.Fatalf("re-registration after deletion failed: %v", err)
+	}
+}
+
+func TestCreateFileOnDeletedArtifactIntegration(t *testing.T) {
+	s := deleteArtifactTestServer(t)
+	admin := deleteArtifactTestUser(t, s.db, "admin")
+	artifact := deleteArtifactTestArtifact(t, s.db, "/synthetic-closed")
+	file := model.FileObject{ArtifactID: artifact.ID, OriginalFilename: "old.bin", SizeBytes: 1}
+	if err := s.db.Create(&file).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a deletion that commits while a file upload is in flight.
+	if err := s.db.Delete(&model.Artifact{}, "id = ?", artifact.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("currentUser", admin)
+		c.Next()
+	})
+	router.POST("/catalog/artifacts/:id/files", s.createFileObject)
+	router.POST("/catalog/files/:id/replace", s.replaceFileObject)
+
+	create := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/catalog/artifacts/"+artifact.ID+"/files",
+		strings.NewReader(`{"original_filename":"new.bin","size_bytes":1}`))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(create, request)
+	if create.Code != http.StatusNotFound {
+		t.Fatalf("create on deleted artifact status=%d body=%s", create.Code, create.Body.String())
+	}
+
+	replace := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/catalog/files/"+file.ID+"/replace",
+		strings.NewReader(`{"original_filename":"replacement.bin","size_bytes":1}`))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(replace, request)
+	if replace.Code != http.StatusNotFound {
+		t.Fatalf("replace on deleted artifact status=%d body=%s", replace.Code, replace.Body.String())
+	}
+
+	var count int64
+	if err := s.db.Model(&model.FileObject{}).Where("artifact_id = ?", artifact.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("file count=%d, want the original file only", count)
 	}
 }
