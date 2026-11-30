@@ -51,6 +51,45 @@ func TestExtractDescriptionsIgnoresCommentWithoutHeading(t *testing.T) {
 	}
 }
 
+func TestExtractDescriptionsSkipsDownloadInstructionLead(t *testing.T) {
+	// A file page leads with "…より、…をダウンロードします。" and repeats the
+	// uploader's own description in a second "lead" element.
+	doc := parse(t, `<html><body>
+		<h1 class="lead"><a href="https://uu.getuploader.com/ut_minami/">MINAMI☆の実験場</a> より、<strong>autotama.zip</strong> をダウンロードします。</h1>
+		<table><tbody>
+			<tr><th>ファイル</th><td>autotama.zip</td></tr>
+			<tr><th>コメント</th><td><strong>道ばたオブジェ、２？自動回転エンジン搭載。</strong></td></tr>
+		</tbody></table>
+		<h3 class="lead">MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。</h3>
+	</body></html>`)
+	artifactDescription, fileDescription := ExtractDescriptions(doc)
+	if artifactDescription != "MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。" {
+		t.Fatalf("unexpected artifact description: %q", artifactDescription)
+	}
+	if fileDescription != "道ばたオブジェ、２？自動回転エンジン搭載。" {
+		t.Fatalf("unexpected file description: %q", fileDescription)
+	}
+}
+
+func TestExtractDescriptionsReadsUploaderPageLead(t *testing.T) {
+	doc := parse(t, `<html><body>
+		<div class="page-header"><h1>MINAMI☆の実験場 <small>uploader.jp</small></h1></div>
+		<h2 class="lead">MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。<br>☆　ご注意　☆</h2>
+	</body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc)
+	if artifactDescription != "MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。 ☆ ご注意 ☆" {
+		t.Fatalf("unexpected artifact description: %q", artifactDescription)
+	}
+}
+
+func TestExtractDescriptionsLeavesArtifactEmptyForInstructionOnly(t *testing.T) {
+	doc := parse(t, `<html><body><h1 class="lead">MINAMI☆の実験場 より、autotama.zip をダウンロードします。</h1></body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc)
+	if artifactDescription != "" {
+		t.Fatalf("expected empty artifact description, got %q", artifactDescription)
+	}
+}
+
 func TestMergeDescriptionsFillsOnlyEmptyValues(t *testing.T) {
 	artifact, file := MergeDescriptions("既存の作品説明", "", "新しい作品説明", "新しいファイル説明")
 	if artifact != "既存の作品説明" || file != "新しいファイル説明" {

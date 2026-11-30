@@ -49,12 +49,9 @@ func ExtractDescriptions(root *xhtml.Node) (artifactDescription, fileDescription
 	var walk func(*xhtml.Node)
 	walk = func(node *xhtml.Node) {
 		if node.Type == xhtml.ElementNode {
-			if artifactDescription == "" {
-				for _, className := range strings.Fields(attr(node, "class")) {
-					if className == "lead" {
-						artifactDescription = NormalizedText(node)
-						break
-					}
+			if artifactDescription == "" && hasClass(node, "lead") {
+				if text := NormalizedText(node); !isDownloadInstruction(text) {
+					artifactDescription = text
 				}
 			}
 			if node.Data == "tr" && fileDescription == "" {
@@ -81,6 +78,24 @@ func ExtractDescriptions(root *xhtml.Node) (artifactDescription, fileDescription
 	}
 	walk(root)
 	return LimitText(artifactDescription), LimitText(fileDescription)
+}
+
+// isDownloadInstruction reports whether the "lead" text is the sentence that
+// uploader.jp puts at the top of a file page ("…より、…をダウンロードします。").
+// The uploader's real description appears in another "lead" element on the same
+// page, so the instruction must be skipped instead of stored as the artifact
+// description.
+func isDownloadInstruction(text string) bool {
+	return strings.Contains(text, "より") && strings.Contains(text, "をダウンロードします")
+}
+
+func hasClass(node *xhtml.Node, want string) bool {
+	for _, className := range strings.Fields(attr(node, "class")) {
+		if className == want {
+			return true
+		}
+	}
+	return false
 }
 
 func textContent(node *xhtml.Node) string {

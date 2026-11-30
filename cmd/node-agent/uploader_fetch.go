@@ -98,6 +98,15 @@ func fetchUploaderFileWithLimiter(ctx context.Context, sourceURL string, acceptT
 	seenURLs := make(map[string]struct{})
 	var artifactDescription, fileDescription string
 	var uploadedAt *time.Time
+	// The uploader's own description lives on the uploader page ("/<uploader>").
+	// A file page repeats it in a second "lead", but its first "lead" is the
+	// download instruction, so read the description from the uploader page and
+	// keep the file page for the comment only.
+	if artifactPage := uploaderpage.ArtifactPageURL(currentURL); artifactPage != "" && artifactPage != currentURL {
+		if description, err := fetchUploaderArtifactDescription(ctx, client, artifactPage, beforeRequest); err == nil {
+			artifactDescription = description
+		}
+	}
 fetchLoop:
 	for range 4 {
 		loopKey := normalizedUploaderLoopKey(currentURL)
@@ -374,6 +383,41 @@ fetchLoop:
 		}
 	}
 	return nil, errors.New("ダウンロードページの遷移回数が上限を超えました")
+}
+
+// fetchUploaderArtifactDescription reads the uploader page and returns the
+// uploader's own description (its "lead" element). Failures are non-fatal: the
+// fetch falls back to the description repeated on the file page, or to none.
+func fetchUploaderArtifactDescription(ctx context.Context, client *http.Client, pageURL string, beforeRequest func(context.Context) error) (string, error) {
+	if beforeRequest != nil {
+		if err := beforeRequest(ctx); err != nil {
+			return "", err
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "uploader-jp-archive/1.0 (preservation request)")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("uploader page returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxAgentUploaderHTMLBytes+1))
+	if err != nil || len(body) > maxAgentUploaderHTMLBytes {
+		return "", errors.New("uploader page is too large or unreadable")
+	}
+	doc, err := xhtml.Parse(bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	artifactDescription, _ := extractUploaderDescriptions(doc)
+	return artifactDescription, nil
 }
 
 func filenameFromContentDisposition(value string) string {
