@@ -25,6 +25,9 @@ const (
 	uploaderFetcherVersion          = "2026-11-30-uploaded-at-1"
 	maxAgentUploaderHTMLBytes       = 8 << 20
 	maxAgentSourceBytes       int64 = 5 << 30
+	// uploaderArtifactDescriptionTimeout bounds the extra uploader-page request
+	// so a hanging description page never delays the file download itself.
+	uploaderArtifactDescriptionTimeout = 20 * time.Second
 )
 
 type fetchedUploaderFile struct {
@@ -102,7 +105,8 @@ func fetchUploaderFileWithLimiter(ctx context.Context, sourceURL string, acceptT
 	// A file page repeats it in a second "lead", but its first "lead" is the
 	// download instruction, so read the description from the uploader page and
 	// keep the file page for the comment only.
-	if artifactPage := uploaderpage.ArtifactPageURL(currentURL); artifactPage != "" && artifactPage != currentURL {
+	if uploaderpage.IsFilePageURL(currentURL) {
+		artifactPage := uploaderpage.ArtifactPageURL(currentURL)
 		if description, err := fetchUploaderArtifactDescription(ctx, client, artifactPage, beforeRequest); err == nil {
 			artifactDescription = description
 		}
@@ -165,7 +169,7 @@ fetchLoop:
 		if parseErr != nil {
 			return nil, errors.New("uploader.jpのダウンロードページを解析できませんでした")
 		}
-		pageArtifactDescription, pageFileDescription := extractUploaderDescriptions(doc)
+		pageArtifactDescription, pageFileDescription := extractUploaderDescriptions(doc, uploaderpage.IsFilePageURL(pageURL.String()))
 		artifactDescription, fileDescription = mergeUploaderDescriptions(
 			artifactDescription,
 			fileDescription,
@@ -285,7 +289,7 @@ fetchLoop:
 				)
 			}
 
-			pageArtifactDescription, pageFileDescription := extractUploaderDescriptions(nextDoc)
+			pageArtifactDescription, pageFileDescription := extractUploaderDescriptions(nextDoc, uploaderpage.IsFilePageURL(postResponseURL.String()))
 			artifactDescription, fileDescription = mergeUploaderDescriptions(
 				artifactDescription,
 				fileDescription,
@@ -389,6 +393,11 @@ fetchLoop:
 // uploader's own description (its "lead" element). Failures are non-fatal: the
 // fetch falls back to the description repeated on the file page, or to none.
 func fetchUploaderArtifactDescription(ctx context.Context, client *http.Client, pageURL string, beforeRequest func(context.Context) error) (string, error) {
+	// The shared client waits up to two hours for a download. A description page
+	// that never answers must not hold the file fetch that long, so this request
+	// gets its own short deadline and failure simply leaves the description empty.
+	ctx, cancel := context.WithTimeout(ctx, uploaderArtifactDescriptionTimeout)
+	defer cancel()
 	if beforeRequest != nil {
 		if err := beforeRequest(ctx); err != nil {
 			return "", err
@@ -416,7 +425,7 @@ func fetchUploaderArtifactDescription(ctx context.Context, client *http.Client, 
 	if err != nil {
 		return "", err
 	}
-	artifactDescription, _ := extractUploaderDescriptions(doc)
+	artifactDescription, _ := extractUploaderDescriptions(doc, uploaderpage.IsFilePageURL(resp.Request.URL.String()))
 	return artifactDescription, nil
 }
 
@@ -455,8 +464,8 @@ func mergeUploaderDescriptions(currentArtifact, currentFile, nextArtifact, nextF
 	return uploaderpage.MergeDescriptions(currentArtifact, currentFile, nextArtifact, nextFile)
 }
 
-func extractUploaderDescriptions(root *xhtml.Node) (artifactDescription, fileDescription string) {
-	return uploaderpage.ExtractDescriptions(root)
+func extractUploaderDescriptions(root *xhtml.Node, filePage bool) (artifactDescription, fileDescription string) {
+	return uploaderpage.ExtractDescriptions(root, filePage)
 }
 
 // extractUploaderUploadedAt reads the upload date from the "日時" row of the

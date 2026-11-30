@@ -467,12 +467,14 @@ func (s *Server) saveFileDescription(ctx context.Context, id, description string
 }
 
 // descriptionDiffers reports whether writing next would change the stored text.
-// A dry run uses it to preview what an overwrite run would do.
+// It compares exactly like the overwrite update's "IS DISTINCT FROM", so a dry
+// run never reports zero changes while the real run would still rewrite a value
+// that differs only in whitespace.
 func descriptionDiffers(current *string, next string) bool {
 	if current == nil {
-		return strings.TrimSpace(next) != ""
+		return next != ""
 	}
-	return strings.TrimSpace(*current) != strings.TrimSpace(next)
+	return *current != next
 }
 
 func (s *Server) fillBlankArtifactDescription(ctx context.Context, id, description string) (bool, error) {
@@ -600,7 +602,7 @@ func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password
 	if hasCaptcha(doc, strings.ToLower(htmlText(doc))) {
 		return "", "", nil, errUploaderPageNeedsManualAuth
 	}
-	artifactDescription, fileDescription = uploaderpage.ExtractDescriptions(doc)
+	artifactDescription, fileDescription = uploaderpage.ExtractDescriptions(doc, uploaderpage.IsFilePageURL(pageURL.String()))
 	uploadedAt = uploaderpage.ExtractUploadedAt(doc)
 	return artifactDescription, fileDescription, uploadedAt, nil
 }

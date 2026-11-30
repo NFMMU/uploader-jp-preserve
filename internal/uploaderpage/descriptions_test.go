@@ -26,7 +26,7 @@ func TestExtractDescriptions(t *testing.T) {
 				<tr><th>オリジナル</th><td>glitch.zip</td></tr>
 			</tbody></table>
 		</body></html>`)
-	artifactDescription, fileDescription := ExtractDescriptions(doc)
+	artifactDescription, fileDescription := ExtractDescriptions(doc, false)
 	if artifactDescription != "創作の説明文です。 複数の要素 を含みます。" {
 		t.Fatalf("unexpected artifact description: %q", artifactDescription)
 	}
@@ -37,7 +37,7 @@ func TestExtractDescriptions(t *testing.T) {
 
 func TestExtractDescriptionsIgnoresMissingFields(t *testing.T) {
 	doc := parse(t, `<html><body><table><tr><th>ファイル</th><td>glitch.zip</td></tr></table></body></html>`)
-	artifactDescription, fileDescription := ExtractDescriptions(doc)
+	artifactDescription, fileDescription := ExtractDescriptions(doc, false)
 	if artifactDescription != "" || fileDescription != "" {
 		t.Fatalf("expected empty descriptions, got artifact=%q file=%q", artifactDescription, fileDescription)
 	}
@@ -45,7 +45,7 @@ func TestExtractDescriptionsIgnoresMissingFields(t *testing.T) {
 
 func TestExtractDescriptionsIgnoresCommentWithoutHeading(t *testing.T) {
 	doc := parse(t, `<html><body><table><tr><td>コメント</td><td>本文</td></tr></table></body></html>`)
-	artifactDescription, fileDescription := ExtractDescriptions(doc)
+	artifactDescription, fileDescription := ExtractDescriptions(doc, false)
 	if artifactDescription != "" || fileDescription != "" {
 		t.Fatalf("expected empty descriptions, got artifact=%q file=%q", artifactDescription, fileDescription)
 	}
@@ -62,7 +62,7 @@ func TestExtractDescriptionsSkipsDownloadInstructionLead(t *testing.T) {
 		</tbody></table>
 		<h3 class="lead">MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。</h3>
 	</body></html>`)
-	artifactDescription, fileDescription := ExtractDescriptions(doc)
+	artifactDescription, fileDescription := ExtractDescriptions(doc, true)
 	if artifactDescription != "MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。" {
 		t.Fatalf("unexpected artifact description: %q", artifactDescription)
 	}
@@ -76,17 +76,38 @@ func TestExtractDescriptionsReadsUploaderPageLead(t *testing.T) {
 		<div class="page-header"><h1>MINAMI☆の実験場 <small>uploader.jp</small></h1></div>
 		<h2 class="lead">MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。<br>☆　ご注意　☆</h2>
 	</body></html>`)
-	artifactDescription, _ := ExtractDescriptions(doc)
+	artifactDescription, _ := ExtractDescriptions(doc, false)
 	if artifactDescription != "MINAMI☆が必要に迫られて作ったMMDアクセサリをUPする場所です。 ☆ ご注意 ☆" {
 		t.Fatalf("unexpected artifact description: %q", artifactDescription)
 	}
 }
 
 func TestExtractDescriptionsLeavesArtifactEmptyForInstructionOnly(t *testing.T) {
-	doc := parse(t, `<html><body><h1 class="lead">MINAMI☆の実験場 より、autotama.zip をダウンロードします。</h1></body></html>`)
-	artifactDescription, _ := ExtractDescriptions(doc)
+	doc := parse(t, `<html><body><h1 class="lead"><a href="https://uu.getuploader.com/ut_minami/">MINAMI☆の実験場</a> より、<strong>autotama.zip</strong> をダウンロードします。</h1></body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc, true)
 	if artifactDescription != "" {
 		t.Fatalf("expected empty artifact description, got %q", artifactDescription)
+	}
+}
+
+func TestExtractDescriptionsKeepsFilePageDescriptionMentioningDownloads(t *testing.T) {
+	// The phrase alone must not drop a real description: only the instruction's
+	// link-and-<strong> structure marks the download sentence.
+	doc := parse(t, `<html><body>
+		<h1 class="lead"><a href="https://uu.getuploader.com/ut_minami/">MINAMI☆の実験場</a> より、<strong>autotama.zip</strong> をダウンロードします。</h1>
+		<h3 class="lead">こちらより最新版をダウンロードします。</h3>
+	</body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc, true)
+	if artifactDescription != "こちらより最新版をダウンロードします。" {
+		t.Fatalf("unexpected artifact description: %q", artifactDescription)
+	}
+}
+
+func TestExtractDescriptionsKeepsUploaderPageLeadWithDownloadPhrase(t *testing.T) {
+	doc := parse(t, `<html><body><h2 class="lead">こちらより最新版をダウンロードします。</h2></body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc, false)
+	if artifactDescription != "こちらより最新版をダウンロードします。" {
+		t.Fatalf("unexpected artifact description: %q", artifactDescription)
 	}
 }
 

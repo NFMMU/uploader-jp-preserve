@@ -50,6 +50,10 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 		useState<SourceDescriptionTarget>("all");
 	const [backfillOverwrite, setBackfillOverwrite] = useState(false);
 	const [backfillTick, setBackfillTick] = useState(0);
+	// The overwrite option only applies to descriptions; ignore it while the run
+	// targets upload dates only.
+	const backfillOverwriteActive =
+		backfillOverwrite && backfillTarget !== "uploaded_at";
 	const [form, setForm] = useState({
 		title: "",
 		creator_name: "",
@@ -289,7 +293,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 						<p>
 							uploader.jp
 							の作品ページとファイルページを順に読み、選択した項目を取得します。
-							{backfillOverwrite ? (
+							{backfillOverwriteActive ? (
 								<b>既存の説明もすべて上書きします。</b>
 							) : (
 								<>
@@ -365,7 +369,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 								onClick={() =>
 									backfill.start({
 										dryRun: backfillDryRun,
-										overwrite: backfillOverwrite,
+										overwrite: backfillOverwriteActive,
 										target: backfillTarget,
 									})
 								}
@@ -375,7 +379,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 									? "取得中…"
 									: backfillDryRun
 										? "プレビュー開始"
-										: backfillOverwrite
+										: backfillOverwriteActive
 											? "上書き開始"
 											: "開始"}
 							</button>

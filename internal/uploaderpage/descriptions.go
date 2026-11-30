@@ -42,7 +42,11 @@ func MergeDescriptions(currentArtifact, currentFile, nextArtifact, nextFile stri
 
 // ExtractDescriptions finds the uploader-wide description (the element with
 // class "lead") and the per-file comment (the table row headed "コメント").
-func ExtractDescriptions(root *xhtml.Node) (artifactDescription, fileDescription string) {
+// filePage tells the extractor whether root is a file/download page. Only a file
+// page leads with the "…をダウンロードします。" instruction, which must be
+// skipped so it is never mistaken for the uploader's description. An uploader
+// page keeps its first "lead" even when its text mentions downloading.
+func ExtractDescriptions(root *xhtml.Node, filePage bool) (artifactDescription, fileDescription string) {
 	if root == nil {
 		return "", ""
 	}
@@ -50,8 +54,8 @@ func ExtractDescriptions(root *xhtml.Node) (artifactDescription, fileDescription
 	walk = func(node *xhtml.Node) {
 		if node.Type == xhtml.ElementNode {
 			if artifactDescription == "" && hasClass(node, "lead") {
-				if text := NormalizedText(node); !isDownloadInstruction(text) {
-					artifactDescription = text
+				if !filePage || !isDownloadInstruction(node) {
+					artifactDescription = NormalizedText(node)
 				}
 			}
 			if node.Data == "tr" && fileDescription == "" {
@@ -80,13 +84,29 @@ func ExtractDescriptions(root *xhtml.Node) (artifactDescription, fileDescription
 	return LimitText(artifactDescription), LimitText(fileDescription)
 }
 
-// isDownloadInstruction reports whether the "lead" text is the sentence that
+// isDownloadInstruction reports whether a "lead" element is the sentence that
 // uploader.jp puts at the top of a file page ("…より、…をダウンロードします。").
-// The uploader's real description appears in another "lead" element on the same
-// page, so the instruction must be skipped instead of stored as the artifact
-// description.
-func isDownloadInstruction(text string) bool {
-	return strings.Contains(text, "より") && strings.Contains(text, "をダウンロードします")
+// The text pattern alone is not enough: an uploader's description may contain
+// the same phrase. The instruction always links the uploader page and names the
+// file in <strong>, so require that structure too.
+func isDownloadInstruction(node *xhtml.Node) bool {
+	text := NormalizedText(node)
+	if !strings.Contains(text, "より") || !strings.Contains(text, "をダウンロードします") {
+		return false
+	}
+	return hasDescendantTag(node, "a") && hasDescendantTag(node, "strong")
+}
+
+func hasDescendantTag(node *xhtml.Node, tag string) bool {
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		if child.Type == xhtml.ElementNode && child.Data == tag {
+			return true
+		}
+		if hasDescendantTag(child, tag) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasClass(node *xhtml.Node, want string) bool {

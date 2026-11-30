@@ -40,6 +40,17 @@ func ArtifactPageURL(stored string) string {
 	return u.Scheme + "://" + u.Host + "/" + segments[0]
 }
 
+// IsFilePageURL reports whether the URL is an uploader file/download page
+// rather than the uploader's own listing page. It lets callers tell
+// ExtractDescriptions which page shape it is parsing.
+func IsFilePageURL(raw string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return false
+	}
+	return ArtifactPageURL(trimmed) != trimmed
+}
+
 func isUploaderHost(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	return host == "uploader.jp" ||

@@ -393,7 +393,7 @@ func TestExtractUploaderDescriptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifactDescription, fileDescription := extractUploaderDescriptions(doc)
+	artifactDescription, fileDescription := extractUploaderDescriptions(doc, false)
 	if artifactDescription != "創作の説明文です。 複数の要素 を含みます。" {
 		t.Fatalf("unexpected artifact description: %q", artifactDescription)
 	}
@@ -436,7 +436,7 @@ func TestExtractUploaderDescriptionsIgnoresMissingFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	artifactDescription, fileDescription := extractUploaderDescriptions(doc)
+	artifactDescription, fileDescription := extractUploaderDescriptions(doc, false)
 	if artifactDescription != "" || fileDescription != "" {
 		t.Fatalf("expected empty descriptions, got artifact=%q file=%q", artifactDescription, fileDescription)
 	}

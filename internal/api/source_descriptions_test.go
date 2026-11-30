@@ -97,10 +97,12 @@ func TestDescriptionDiffers(t *testing.T) {
 		want    bool
 	}{
 		{"nil to text", nil, "新しい説明", true},
-		{"nil to empty", nil, "   ", false},
+		{"nil to spaces", nil, "   ", true},
 		{"same text", &existing, "古い説明", false},
 		{"different text", &existing, "新しい説明", true},
 		{"blank to text", &empty, " 新しい説明 ", true},
+		// The real update compares with IS DISTINCT FROM, so whitespace counts.
+		{"whitespace-only difference", &existing, "古い説明 ", true},
 	}
 	for _, tc := range cases {
 		if got := descriptionDiffers(tc.current, tc.next); got != tc.want {

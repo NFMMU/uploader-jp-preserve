@@ -22,3 +22,20 @@ func TestArtifactPageURLCollapsesDownloadPages(t *testing.T) {
 		}
 	}
 }
+
+func TestIsFilePageURL(t *testing.T) {
+	cases := map[string]bool{
+		"https://uu.getuploader.com/ut_minami/download/77":        true,
+		"https://uu.getuploader.com/ut_minami/download/77?step=2": true,
+		"https://uu.getuploader.com/ut_minami":                    false,
+		"https://uu.getuploader.com/ut_minami/":                   false,
+		"https://uploader.jp/blazeraptor/download/9":              true,
+		"https://uploader.jp/blazeraptor":                         false,
+		"https://example.com/user/download/9":                     false,
+	}
+	for raw, want := range cases {
+		if got := IsFilePageURL(raw); got != want {
+			t.Errorf("IsFilePageURL(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
