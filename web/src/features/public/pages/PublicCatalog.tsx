@@ -145,6 +145,8 @@ export function PublicCatalog() {
 					>
 						<option value="date_desc">投稿日時（新しい順）</option>
 						<option value="date_asc">投稿日時（古い順）</option>
+						<option value="published_desc">公開日時（新しい順）</option>
+						<option value="published_asc">公開日時（古い順）</option>
 						<option value="title_asc">名前（A-Z）</option>
 						<option value="title_desc">名前（Z-A）</option>
 					</select>

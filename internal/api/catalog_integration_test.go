@@ -260,14 +260,16 @@ func TestPublicCatalogSortAndFileSearchIntegration(t *testing.T) {
 		VALUES (?, 'test node', 'A', 'online', 1000, 0, 1000, 1000, now(), now(), now())`, nodeID)
 
 	type artifactSpec struct {
-		id       string
-		title    string
-		uploaded time.Time
+		id        string
+		title     string
+		uploaded  time.Time
+		published *time.Time
 	}
+	published := func(value time.Time) *time.Time { return &value }
 	specs := []artifactSpec{
-		{uuid.NewString(), "bravo", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)},
-		{uuid.NewString(), "alpha", time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)},
-		{uuid.NewString(), "charlie", time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)},
+		{uuid.NewString(), "bravo", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), published(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC))},
+		{uuid.NewString(), "alpha", time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC), published(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))},
+		{uuid.NewString(), "charlie", time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC), nil},
 	}
 	addPlacement := func(t *testing.T, fileID string) {
 		t.Helper()
@@ -275,8 +277,8 @@ func TestPublicCatalogSortAndFileSearchIntegration(t *testing.T) {
 			VALUES (?, ?, ?, 'key', 'verified', now())`, uuid.NewString(), fileID, nodeID)
 	}
 	for _, spec := range specs {
-		catalogExec(t, db, `INSERT INTO artifacts (id, title, source_url, created_at, updated_at)
-			VALUES (?, ?, ?, now(), now())`, spec.id, spec.title, "https://example.invalid/"+spec.title)
+		catalogExec(t, db, `INSERT INTO artifacts (id, title, source_url, published_at, created_at, updated_at)
+			VALUES (?, ?, ?, ?, now(), now())`, spec.id, spec.title, "https://example.invalid/"+spec.title, spec.published)
 		fileID := uuid.NewString()
 		catalogExec(t, db, `INSERT INTO file_objects (id, artifact_id, original_filename, size_bytes, sha256,
 			preservation_status, redistribution_policy, public_download_enabled, uploaded_at, created_at)
@@ -317,6 +319,13 @@ func TestPublicCatalogSortAndFileSearchIntegration(t *testing.T) {
 	if got := strings.Join(listTitles("/?sort=title_asc"), ","); got != "alpha,bravo,charlie" {
 		t.Fatalf("title_asc order = %s", got)
 	}
+	// Artifacts without a recorded publication date sort last in both directions.
+	if got := strings.Join(listTitles("/?sort=published_desc"), ","); got != "bravo,alpha,charlie" {
+		t.Fatalf("published_desc order = %s", got)
+	}
+	if got := strings.Join(listTitles("/?sort=published_asc"), ","); got != "alpha,bravo,charlie" {
+		t.Fatalf("published_asc order = %s", got)
+	}
 
 	var detail struct {
 		Item  publicCatalogArtifact `json:"item"`
@@ -333,6 +342,9 @@ func TestPublicCatalogSortAndFileSearchIntegration(t *testing.T) {
 	}
 	if detail.Item.UploadedAt == nil || !detail.Item.UploadedAt.Equal(specs[1].uploaded) {
 		t.Fatalf("artifact uploaded_at = %v, want %v", detail.Item.UploadedAt, specs[1].uploaded)
+	}
+	if detail.Item.PublishedAt == nil || !detail.Item.PublishedAt.Equal(*specs[1].published) {
+		t.Fatalf("artifact published_at = %v, want %v", detail.Item.PublishedAt, specs[1].published)
 	}
 }
 
