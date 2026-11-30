@@ -229,7 +229,6 @@ export function Requests({
 								title: req.title || "保全リクエスト",
 								creator_name: req.creator_name || undefined,
 								source_url: req.source_url,
-								description: req.details || undefined,
 							}),
 						});
 						artifactID = artifact.id;
