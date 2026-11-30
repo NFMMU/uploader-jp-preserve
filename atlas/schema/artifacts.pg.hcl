@@ -34,6 +34,14 @@ table "artifacts" {
     null = false
     default = sql("now()")
   }
+  column "deleted_at" {
+    type = timestamptz
+    null = true
+  }
+  column "published_at" {
+    type = timestamptz
+    null = true
+  }
   primary_key {
     columns = [column.id]
   }
@@ -45,7 +53,13 @@ table "artifacts" {
   }
   index "artifacts_getuploader_source_path_uidx" {
     unique = true
-    where = "source_url LIKE '/%'"
+    where = "source_url LIKE '/%' AND deleted_at IS NULL"
     columns = [column.source_url]
+  }
+  index "artifacts_deleted_at_idx" {
+    columns = [column.deleted_at]
+  }
+  index "artifacts_published_at_idx" {
+    columns = [column.published_at]
   }
 }

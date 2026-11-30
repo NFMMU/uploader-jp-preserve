@@ -44,6 +44,16 @@ func (s *Server) replaceFileObject(c *gin.Context) {
 		if oldFile.ReplacedByFileObjectID != nil {
 			return errFileAlreadyReplaced
 		}
+		// Serialize with a concurrent soft delete of the owning artifact so the
+		// replacement cannot be attached to a work that is being removed.
+		var artifact model.Artifact
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+			Take(&artifact, "id = ?", oldFile.ArtifactID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errArtifactUnavailable
+			}
+			return err
+		}
 		if actor.Role == "author" {
 			var assignment model.AuthorArtifact
 			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
@@ -83,6 +93,8 @@ func (s *Server) replaceFileObject(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "file object has already been replaced"})
 		case errors.Is(err, errAuthorArtifactAccessDenied):
 			c.JSON(http.StatusForbidden, gin.H{"error": "artifact access denied"})
+		case errors.Is(err, errArtifactUnavailable):
+			c.JSON(http.StatusNotFound, gin.H{"error": "artifact not found"})
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": "file object not found"})
 		default:

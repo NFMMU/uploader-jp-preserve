@@ -1,4 +1,4 @@
-h1:x37wIpVL32Jaxw7n6+BUhGsedvkafIJhFjwoOlFoitE=
+h1:FnkMaAVz6UYO+y/MKIwDzhm1eHw6s84PyxjSnkTnKTw=
 20261023000000_initial.sql h1:Y6/tsH5XjbWC/RHVyTzBBcUvJUnghkptH5qhp0wHavk=
 20261023010000_mvp2_node_agent.sql h1:IFrAtyvLVhZZW0yT0gBuL0m7AyX0WSbnLT9+/CX0Ax8=
 20261023020000_mvp3_replication.sql h1:w/fesKmj/1CDPIOCM0BM4+CV659OrM7t7E/ef/FRqa8=
@@ -33,4 +33,5 @@ h1:x37wIpVL32Jaxw7n6+BUhGsedvkafIJhFjwoOlFoitE=
 20261124000200_placement_retire_index.sql h1:5exdZY5m4ivcN0eAkqH1biJlHjsHM68qBSII8KjIYB4=
 20261124000300_placement_move_task.sql h1:9f93PXAkWWou2STmiRUOT3i0FznhdiDXXk3TrJTw+wQ=
 20261130000000_add_file_uploaded_at.sql h1:aJcmSeIyUh0jA1QpnceGuiKqMwfuLs62iKBEAxnK/mE=
-20261130020000_add_artifact_published_at.sql h1:HLlm2JwWLfm7BsRS0/ZOorN7MrBojEdeiA/N/72vkio=
+20261130010000_artifact_soft_delete.sql h1:77m0JEHXfmCgtiBW+BJ+x69sHHMqayyCfnhLnCU6pS4=
+20261130020000_add_artifact_published_at.sql h1:joNGpRS1dE9ud/oTTuSGfMVuhkJB7C+rnAQkbm+cp7M=

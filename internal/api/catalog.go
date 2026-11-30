@@ -239,6 +239,67 @@ func (s *Server) getArtifact(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"artifact": artifact, "files": files, "related_requests": relatedRequests})
 }
 
+// errArtifactHasFiles reports that an artifact cannot be deleted yet because
+// active files still belong to it.
+type errArtifactHasFiles struct {
+	fileCount int64
+}
+
+func (e *errArtifactHasFiles) Error() string {
+	return "artifact still contains files"
+}
+
+// errArtifactUnavailable reports that the artifact no longer exists or has been
+// soft-deleted, so no new files may be attached to it.
+var errArtifactUnavailable = errors.New("artifact unavailable")
+
+// deleteArtifact soft-deletes an artifact. Only administrators may delete a
+// work, and only once every file it contained has been removed. The row stays
+// in the database so audits and history keep referring to it.
+func (s *Server) deleteArtifact(c *gin.Context) {
+	actor, ok := hooks.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	if err := uuid.Validate(c.Param("id")); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "artifact not found"})
+		return
+	}
+	db := s.db.WithContext(c.Request.Context())
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var artifact model.Artifact
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&artifact, "id = ?", c.Param("id")).Error; err != nil {
+			return err
+		}
+		var fileCount int64
+		if err := tx.Model(&model.FileObject{}).
+			Where("artifact_id = ? AND deleted_at IS NULL", artifact.ID).
+			Count(&fileCount).Error; err != nil {
+			return err
+		}
+		if fileCount > 0 {
+			return &errArtifactHasFiles{fileCount: fileCount}
+		}
+		return tx.Delete(&artifact).Error
+	})
+	if err != nil {
+		var hasFiles *errArtifactHasFiles
+		if errors.As(err, &hasFiles) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":      "artifact still contains files; delete every file first",
+				"file_count": hasFiles.fileCount,
+			})
+			return
+		}
+		notFoundOrError(c, err, "artifact")
+		return
+	}
+	s.audit(c, &actor, "artifact", c.Param("id"), "artifact.delete", "success", nil)
+	c.Status(http.StatusNoContent)
+}
+
 // fileObjectPayload is the shared request body for creating a file object and
 // for replacing one with a new version.
 type fileObjectPayload struct {
@@ -302,19 +363,24 @@ func (s *Server) createFileObject(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file object payload"})
 		return
 	}
-	var artifact model.Artifact
-	if err := s.db.WithContext(c.Request.Context()).First(&artifact, "id = ?", c.Param("id")).Error; err != nil {
-		notFoundOrError(c, err, "artifact")
-		return
-	}
 	policy, err := s.validateFileObjectPayload(c.Request.Context(), &req)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	file := newFileObjectFromPayload(artifact.ID, req, policy)
+	var artifact model.Artifact
+	var file model.FileObject
 	actor, _ := hooks.CurrentUser(c)
 	err = s.db.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
+		// Hold the artifact row for the duration of the insert so a concurrent
+		// soft delete cannot commit between the existence check and the create.
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+			First(&artifact, "id = ?", c.Param("id")).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errArtifactUnavailable
+			}
+			return err
+		}
 		if actor.Role == "author" {
 			var assignment model.AuthorArtifact
 			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
@@ -323,14 +389,18 @@ func (s *Server) createFileObject(c *gin.Context) {
 				return err
 			}
 		}
+		file = newFileObjectFromPayload(artifact.ID, req, policy)
 		return tx.Create(&file).Error
 	})
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		switch {
+		case errors.Is(err, errArtifactUnavailable):
+			c.JSON(http.StatusNotFound, gin.H{"error": "artifact not found"})
+		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.JSON(http.StatusForbidden, gin.H{"error": "artifact access denied"})
-			return
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create file object"})
 		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create file object"})
 		return
 	}
 	s.audit(c, &actor, "file_object", file.ID, "file_object.create", "success", nil)
@@ -374,11 +444,12 @@ func (s *Server) fileCatalogQuery(c *gin.Context) (*gorm.DB, error) {
 			OR file_objects.source_url COLLATE public."case_insensitive" LIKE ?
 			OR artifact_id IN (
 				SELECT id FROM artifacts
-				WHERE CAST(id AS TEXT) COLLATE public."case_insensitive" LIKE ?
+				WHERE deleted_at IS NULL
+				AND (CAST(id AS TEXT) COLLATE public."case_insensitive" LIKE ?
 				OR title COLLATE public."case_insensitive" LIKE ?
 				OR COALESCE(creator_name, '') COLLATE public."case_insensitive" LIKE ?
 				OR source_url COLLATE public."case_insensitive" LIKE ?
-				OR (? <> '' AND source_url = ?)
+				OR (? <> '' AND source_url = ?))
 			)
 		)`, pattern, pattern, pattern, fileSourceURL, fileSourceURL, sourceURLPattern, pattern, pattern, pattern, sourceURLPattern, artifactSourceURL, artifactSourceURL)
 	}
