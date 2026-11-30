@@ -459,8 +459,12 @@ func (s *Server) fetchUploaderDescriptions(ctx context.Context, rawURL, password
 			if len(via) >= 5 {
 				return errors.New("リダイレクトが多すぎます")
 			}
-			if req.URL.Scheme != "https" ||
-				!strings.EqualFold(req.URL.Hostname(), pageURL.Hostname()) {
+			// Each hop must pass the same allow-list rules as a normal fetch
+			// (HTTPS on 443 only), and must stay on the page's host.
+			if _, err := validateUploaderURL(req.URL.String()); err != nil {
+				return errors.New("パスワード送信後のリダイレクト先が許可されていません")
+			}
+			if !strings.EqualFold(req.URL.Hostname(), pageURL.Hostname()) {
 				return errors.New("パスワード送信後のリダイレクト先が元のホストではありません")
 			}
 			return nil

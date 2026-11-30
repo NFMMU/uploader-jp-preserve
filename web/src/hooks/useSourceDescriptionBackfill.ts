@@ -86,6 +86,10 @@ export function useSourceDescriptionBackfill(
 	const [note, setNote] = useState("");
 	const timer = useRef<number | undefined>(undefined);
 	const alive = useRef(true);
+	// currentRun ties every poll to the run it was started for. Responses for an
+	// older run must never change the screen while a newer run is active.
+	const currentRun = useRef("");
+	const started = useRef(false);
 	// Refs keep the mount-time restore effect free of changing dependencies.
 	const apiRef = useRef(api);
 	apiRef.current = api;
@@ -104,7 +108,7 @@ export function useSourceDescriptionBackfill(
 				signal: controller.signal,
 			})) as SourceDescriptionStatus;
 			window.clearTimeout(requestTimeout);
-			if (!alive.current) return;
+			if (!alive.current || currentRun.current !== runId) return;
 			if (next.status === "unknown") {
 				// The server no longer knows this run (for example after a restart).
 				// Stop polling instead of waiting for the deadline.
@@ -131,7 +135,7 @@ export function useSourceDescriptionBackfill(
 			}
 		} catch (error) {
 			window.clearTimeout(requestTimeout);
-			if (!alive.current) return;
+			if (!alive.current || currentRun.current !== runId) return;
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
 			notify(
@@ -139,6 +143,7 @@ export function useSourceDescriptionBackfill(
 			);
 			return;
 		}
+		if (!alive.current || currentRun.current !== runId) return;
 		if (Date.now() > deadline) {
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
@@ -159,12 +164,23 @@ export function useSourceDescriptionBackfill(
 		// Restore the server-side state so a reload neither hides a running job nor
 		// makes the screen offer a duplicate start.
 		const restore = async () => {
+			const controller = new AbortController();
+			const requestTimeout = window.setTimeout(
+				() => controller.abort(),
+				10_000,
+			);
 			try {
 				const current = (await apiRef.current(
 					"/admin/source-descriptions/backfill",
+					{ signal: controller.signal },
 				)) as SourceDescriptionStatus;
-				if (!alive.current) return;
+				window.clearTimeout(requestTimeout);
+				// A start click or a newer restore already owns the screen.
+				if (!alive.current || started.current || currentRun.current !== "") {
+					return;
+				}
 				if (current.status === "running" && current.run_id) {
+					currentRun.current = current.run_id;
 					setStatus(current);
 					setRunning(true);
 					pollRef.current(current.run_id, Date.now() + POLL_WINDOW_MS);
@@ -175,6 +191,7 @@ export function useSourceDescriptionBackfill(
 					setStatus(current);
 				}
 			} catch {
+				window.clearTimeout(requestTimeout);
 				// The operation stays usable even when the initial state is unknown.
 			}
 		};
@@ -187,6 +204,10 @@ export function useSourceDescriptionBackfill(
 
 	const start = async (options?: { dryRun?: boolean }) => {
 		if (running) return;
+		// Claim the screen immediately: a restore response that lands after this
+		// click must not start monitoring an older run.
+		started.current = true;
+		window.clearTimeout(timer.current);
 		setRunning(true);
 		setStatus(null);
 		setNote("");
@@ -219,6 +240,7 @@ export function useSourceDescriptionBackfill(
 						: "説明の再取得を開始しました",
 				);
 			}
+			currentRun.current = runId;
 			poll(runId, Date.now() + POLL_WINDOW_MS);
 		} catch (error) {
 			if (!alive.current) return;
