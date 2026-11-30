@@ -6,6 +6,7 @@ import {
 	FolderOpen,
 	LockKeyhole,
 	Plus,
+	RefreshCw,
 	Search,
 } from "lucide-react";
 import type React from "react";
@@ -21,6 +22,7 @@ import { FileRow } from "@/components/files/FileRow";
 import { ArtifactMetadataModal } from "@/features/review/ArtifactMetadataModal";
 import { FileMetadataModal } from "@/features/review/FileMetadataModal";
 import { useData } from "@/hooks/useData";
+import { useSourceDescriptionBackfill } from "@/hooks/useSourceDescriptionBackfill";
 import type { Obj } from "@/types/common";
 
 type CatalogProps = {
@@ -39,6 +41,9 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 	const [limit, setLimit] = useState(20);
 	const [createOpen, setCreateOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [backfillOpen, setBackfillOpen] = useState(false);
+	const [backfillDryRun, setBackfillDryRun] = useState(false);
+	const [backfillTick, setBackfillTick] = useState(0);
 	const [form, setForm] = useState({
 		title: "",
 		creator_name: "",
@@ -46,7 +51,10 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 		description: "",
 	});
 	const path = `/catalog/artifacts?page=${page}&limit=${limit}${query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ""}`;
-	const data = useData(api, path, refresh);
+	const data = useData(api, path, refresh + backfillTick);
+	const backfill = useSourceDescriptionBackfill(api, notify, () =>
+		setBackfillTick((tick) => tick + 1),
+	);
 	const items: Obj[] = data.data.items || [];
 	const total = Number(data.data.total || 0);
 
@@ -88,6 +96,15 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 						>
 							<Download size={16} /> CSV出力
 						</button>
+						{role === "admin" && (
+							<button
+								className="secondary"
+								type="button"
+								onClick={() => setBackfillOpen(true)}
+							>
+								<RefreshCw size={16} /> 説明を再取得
+							</button>
+						)}
 						{role === "admin" && (
 							<button
 								className="primary"
@@ -255,6 +272,69 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 							</button>
 						</div>
 					</form>
+				</Modal>
+			)}
+			{backfillOpen && (
+				<Modal
+					title="既存の説明・コメントを再取得"
+					close={() => setBackfillOpen(false)}
+				>
+					<div className="form-stack">
+						<p>
+							uploader.jp の作品ページとファイルページを順に読み、<b>空欄の</b>
+							作品説明とファイルのコメントだけを補完します。既存の説明は上書きしません。
+						</p>
+						<p className="muted">
+							1件あたり約1.5秒かかります。この画面を閉じてもサーバー側で処理は継続します。
+							パスワードが必要なページで保存済みのパスワードがない場合や、CAPTCHA
+							が必要なページは飛ばします。
+						</p>
+						<label>
+							<input
+								type="checkbox"
+								checked={backfillDryRun}
+								onChange={(event) => setBackfillDryRun(event.target.checked)}
+								disabled={backfill.running}
+							/>{" "}
+							書き込まずに対象件数だけ確認する
+						</label>
+						{backfill.summary && (
+							<p className="muted" aria-live="polite">
+								{backfill.summary}
+							</p>
+						)}
+						{backfill.status?.recent_errors?.length ? (
+							<details>
+								<summary>直近の取得エラー</summary>
+								<ul>
+									{backfill.status.recent_errors.map((message) => (
+										<li key={message}>{message}</li>
+									))}
+								</ul>
+							</details>
+						) : null}
+						<div className="modal-actions">
+							<button
+								type="button"
+								className="secondary"
+								onClick={() => setBackfillOpen(false)}
+							>
+								閉じる
+							</button>
+							<button
+								type="button"
+								className="primary"
+								onClick={() => backfill.start({ dryRun: backfillDryRun })}
+								disabled={backfill.running}
+							>
+								{backfill.running
+									? "取得中…"
+									: backfillDryRun
+										? "プレビュー開始"
+										: "開始"}
+							</button>
+						</div>
+					</div>
 				</Modal>
 			)}
 		</>

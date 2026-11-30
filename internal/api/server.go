@@ -37,6 +37,11 @@ type Server struct {
 	reconcileHistory []placementReconcileSnapshot
 	// reconcileRunHook lets tests hold a run at a known point. Nil in production.
 	reconcileRunHook func()
+
+	// Source-description backfill is single-flight: it reads uploader.jp
+	// sequentially and must never overlap with itself.
+	sourceDescMu    sync.Mutex
+	sourceDescState sourceDescriptionBackfillState
 }
 
 func New(db *gorm.DB, cfg config.Config, logger *slog.Logger) *gin.Engine {
@@ -156,6 +161,8 @@ func New(db *gorm.DB, cfg config.Config, logger *slog.Logger) *gin.Engine {
 	admin.POST("/url-collection/scan", s.collectUploaderURLs)
 	admin.POST("/placements/reconcile", s.reconcileNow)
 	admin.GET("/placements/reconcile", s.reconcileStatus)
+	admin.POST("/source-descriptions/backfill", s.backfillSourceDescriptions)
+	admin.GET("/source-descriptions/backfill", s.sourceDescriptionBackfillStatus)
 	admin.GET("/audit-logs", s.listAuditLogs)
 	admin.GET("/oidc-providers", s.listOidcProviders)
 	admin.POST("/oidc-providers", s.createOidcProvider)

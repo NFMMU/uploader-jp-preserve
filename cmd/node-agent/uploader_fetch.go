@@ -17,6 +17,8 @@ import (
 	"time"
 
 	xhtml "golang.org/x/net/html"
+
+	"github.com/nfmmu/uploader-archive/internal/uploaderpage"
 )
 
 const (
@@ -391,69 +393,16 @@ func htmlText(node *xhtml.Node) string {
 	return b.String()
 }
 
-const maxUploaderDescriptionRunes = 20_000
-
-func normalizedUploaderText(node *xhtml.Node) string {
-	return strings.Join(strings.Fields(htmlText(node)), " ")
-}
-
-func limitUploaderDescription(value string) string {
-	runes := []rune(strings.TrimSpace(value))
-	if len(runes) > maxUploaderDescriptionRunes {
-		runes = runes[:maxUploaderDescriptionRunes]
-	}
-	return string(runes)
-}
+// Description extraction lives in internal/uploaderpage so the archive API can
+// reuse the exact same rules when backfilling records collected before the
+// import existed.
 
 func mergeUploaderDescriptions(currentArtifact, currentFile, nextArtifact, nextFile string) (string, string) {
-	if currentArtifact == "" {
-		currentArtifact = nextArtifact
-	}
-	if currentFile == "" {
-		currentFile = nextFile
-	}
-	return currentArtifact, currentFile
+	return uploaderpage.MergeDescriptions(currentArtifact, currentFile, nextArtifact, nextFile)
 }
 
 func extractUploaderDescriptions(root *xhtml.Node) (artifactDescription, fileDescription string) {
-	if root == nil {
-		return "", ""
-	}
-	var walk func(*xhtml.Node)
-	walk = func(node *xhtml.Node) {
-		if node.Type == xhtml.ElementNode {
-			if artifactDescription == "" {
-				for _, className := range strings.Fields(attr(node, "class")) {
-					if className == "lead" {
-						artifactDescription = normalizedUploaderText(node)
-						break
-					}
-				}
-			}
-			if node.Data == "tr" && fileDescription == "" {
-				var heading, value string
-				for child := node.FirstChild; child != nil; child = child.NextSibling {
-					if child.Type != xhtml.ElementNode {
-						continue
-					}
-					switch child.Data {
-					case "th":
-						heading = normalizedUploaderText(child)
-					case "td":
-						value = normalizedUploaderText(child)
-					}
-				}
-				if heading == "コメント" {
-					fileDescription = value
-				}
-			}
-		}
-		for child := node.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
-		}
-	}
-	walk(root)
-	return limitUploaderDescription(artifactDescription), limitUploaderDescription(fileDescription)
+	return uploaderpage.ExtractDescriptions(root)
 }
 
 func attr(node *xhtml.Node, key string) string {
