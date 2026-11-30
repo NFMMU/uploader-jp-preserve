@@ -94,7 +94,11 @@ func (s *Server) backfillSourceDescriptions(c *gin.Context) {
 	}
 	runID, started := s.startSourceDescriptionBackfill(actor.Email, req.DryRun, req.Limit, req.ArtifactID, target)
 	if !started {
-		c.JSON(http.StatusAccepted, gin.H{"run_id": runID, "status": "already_running"})
+		c.JSON(http.StatusAccepted, gin.H{
+			"run_id": runID,
+			"status": "already_running",
+			"target": s.sourceDescriptionSnapshot(runID)["target"],
+		})
 		return
 	}
 	go s.executeSourceDescriptionBackfill(runID, req.DryRun, req.Limit, req.ArtifactID, target, actorRecord)
@@ -217,7 +221,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 			artifactQuery = artifactQuery.Where("id = ?", artifactID)
 		}
 		if err := artifactQuery.Order("created_at").Find(&artifacts).Error; err != nil {
-			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, actor)
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, target, actor)
 			return
 		}
 	}
@@ -237,7 +241,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		fileQuery = fileQuery.Where("artifact_id = ?", artifactID)
 	}
 	if err := fileQuery.Order("created_at").Find(&files).Error; err != nil {
-		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"), dryRun, 0, actor)
+		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象のファイルを読み込めませんでした"), dryRun, 0, target, actor)
 		return
 	}
 
@@ -246,7 +250,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		var err error
 		blankArtifacts, err = s.blankArtifactIDs(ctx)
 		if err != nil {
-			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, actor)
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, target, actor)
 			return
 		}
 	}
@@ -372,20 +376,17 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		s.reportBackfillCounts(runID, counts)
 	}
 
-	s.finalizeSourceDescriptionBackfill(runID, counts, ctx.Err(), dryRun, processed, actor)
+	s.finalizeSourceDescriptionBackfill(runID, counts, ctx.Err(), dryRun, processed, target, actor)
 }
 
 // finalizeSourceDescriptionBackfill records the terminal state and writes the
 // audit entry. Every exit path of the run goes through it so a failure while
 // loading targets still leaves a trace.
-func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun bool, processed int, actor *model.User) {
-	s.finishSourceDescriptionBackfill(runID, counts, runErr)
-	target := backfillTargetAll
-	s.sourceDescMu.Lock()
-	if s.sourceDescState.RunID == runID && s.sourceDescState.Target != "" {
-		target = s.sourceDescState.Target
+func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun bool, processed int, target string, actor *model.User) {
+	if target == "" {
+		target = backfillTargetAll
 	}
-	s.sourceDescMu.Unlock()
+	s.finishSourceDescriptionBackfill(runID, counts, runErr)
 	result := "success"
 	if runErr != nil || counts.Failures > 0 {
 		result = "partial"

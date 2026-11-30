@@ -262,7 +262,20 @@ export function useSourceDescriptionBackfill(
 				return;
 			}
 			if (response.status === "already_running") {
-				notify(`${label}の再取得は実行中です（完了を待機します）`);
+				// Report the target of the run that is actually running, not the
+				// target this screen requested.
+				const target = response.target;
+				const runningLabel =
+					target === "uploaded_at" ||
+					target === "descriptions" ||
+					target === "all"
+						? backfillLabel(target)
+						: "";
+				notify(
+					runningLabel
+						? `${runningLabel}の再取得は実行中です（完了を待機します）`
+						: "再取得は実行中です（完了を待機します）",
+				);
 			} else {
 				notify(
 					options?.dryRun
