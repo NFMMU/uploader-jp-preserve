@@ -779,14 +779,29 @@ func uploaderSourceURLForStorage(raw string) (string, error) {
 }
 
 // uploaderArtifactSourceURL collapses a GetUploader file URL to its uploader root.
+// Both the stored relative form and an absolute uu/ux download URL are accepted,
+// so callers never fetch a download page when they want the uploader page.
 func uploaderArtifactSourceURL(stored string) string {
 	if strings.HasPrefix(stored, "/") {
 		parts := strings.Split(strings.Trim(stored, "/"), "/")
 		if len(parts) > 0 && parts[0] != "" {
 			return "/" + parts[0]
 		}
+		return stored
 	}
-	return stored
+	u, err := url.Parse(strings.TrimSpace(stored))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return stored
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host != "ux.getuploader.com" && host != "uu.getuploader.com" {
+		return stored
+	}
+	segments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+	if len(segments) == 0 || segments[0] == "" {
+		return stored
+	}
+	return u.Scheme + "://" + u.Host + "/" + segments[0]
 }
 
 // uploaderSourceURLForAccess expands a stored path for HTTP requests and links.
