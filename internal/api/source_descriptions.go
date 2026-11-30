@@ -33,6 +33,12 @@ var (
 	errUploaderPageNeedsManualAuth  = errors.New("追加認証（CAPTCHA等）が必要なページです")
 )
 
+const (
+	backfillTargetAll          = "all"
+	backfillTargetDescriptions = "descriptions"
+	backfillTargetUploadedAt   = "uploaded_at"
+)
+
 // sourceDescriptionBackfillCounts is the running tally reported to the admin
 // screen. "Would update" and "updated" share the same fields so a dry run reads
 // the same way.
@@ -51,6 +57,7 @@ type sourceDescriptionBackfillState struct {
 	Running      bool
 	RunID        string
 	Actor        string
+	Target       string
 	DryRun       bool
 	Limit        int
 	Total        int
@@ -70,22 +77,27 @@ func (s *Server) backfillSourceDescriptions(c *gin.Context) {
 		DryRun     bool   `json:"dry_run"`
 		Limit      int    `json:"limit" binding:"omitempty,min=0,max=10000"`
 		ArtifactID string `json:"artifact_id" binding:"omitempty,uuid"`
+		Target     string `json:"target" binding:"omitempty,oneof=all descriptions uploaded_at"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backfill request"})
 		return
+	}
+	target := req.Target
+	if target == "" {
+		target = backfillTargetAll
 	}
 	actor, ok := hooks.CurrentUser(c)
 	var actorRecord *model.User
 	if ok {
 		actorRecord = &actor
 	}
-	runID, started := s.startSourceDescriptionBackfill(actor.Email, req.DryRun, req.Limit, req.ArtifactID)
+	runID, started := s.startSourceDescriptionBackfill(actor.Email, req.DryRun, req.Limit, req.ArtifactID, target)
 	if !started {
 		c.JSON(http.StatusAccepted, gin.H{"run_id": runID, "status": "already_running"})
 		return
 	}
-	go s.executeSourceDescriptionBackfill(runID, req.DryRun, req.Limit, req.ArtifactID, actorRecord)
+	go s.executeSourceDescriptionBackfill(runID, req.DryRun, req.Limit, req.ArtifactID, target, actorRecord)
 	c.JSON(http.StatusAccepted, gin.H{"run_id": runID, "status": "running"})
 }
 
@@ -93,7 +105,7 @@ func (s *Server) sourceDescriptionBackfillStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, s.sourceDescriptionSnapshot(c.Query("run_id")))
 }
 
-func (s *Server) startSourceDescriptionBackfill(actor string, dryRun bool, limit int, artifactID string) (string, bool) {
+func (s *Server) startSourceDescriptionBackfill(actor string, dryRun bool, limit int, artifactID, target string) (string, bool) {
 	s.sourceDescMu.Lock()
 	defer s.sourceDescMu.Unlock()
 	if s.sourceDescState.Running {
@@ -104,6 +116,7 @@ func (s *Server) startSourceDescriptionBackfill(actor string, dryRun bool, limit
 		Running:   true,
 		RunID:     runID,
 		Actor:     actor,
+		Target:    target,
 		DryRun:    dryRun,
 		Limit:     limit,
 		StartedAt: time.Now().UTC(),
@@ -152,6 +165,7 @@ func (s *Server) sourceDescriptionSnapshot(runID string) gin.H {
 	out := gin.H{
 		"status":     status,
 		"run_id":     st.RunID,
+		"target":     st.Target,
 		"dry_run":    st.DryRun,
 		"limit":      st.Limit,
 		"total":      st.Total,
@@ -176,8 +190,8 @@ func (s *Server) sourceDescriptionSnapshot(runID string) gin.H {
 }
 
 // executeSourceDescriptionBackfill reads the uploader.jp pages of artifacts and
-// files whose description is still empty and fills only the blank fields.
-func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, limit int, artifactID string, actor *model.User) {
+// files whose requested field is still empty and fills only the blank fields.
+func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, limit int, artifactID, target string, actor *model.User) {
 	ctx, cancel := context.WithTimeout(context.Background(), sourceDescriptionBackfillTimeout)
 	defer cancel()
 
@@ -191,22 +205,34 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		})
 	}
 
+	wantsDescriptions := target != backfillTargetUploadedAt
+	wantsUploadedAt := target != backfillTargetDescriptions
+
 	var artifacts []model.Artifact
-	artifactQuery := s.db.WithContext(ctx).
-		Where("(description IS NULL OR btrim(description) = '')").
-		Where("btrim(source_url) <> ''")
-	if artifactID != "" {
-		artifactQuery = artifactQuery.Where("id = ?", artifactID)
-	}
-	if err := artifactQuery.Order("created_at").Find(&artifacts).Error; err != nil {
-		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, actor)
-		return
+	if wantsDescriptions {
+		artifactQuery := s.db.WithContext(ctx).
+			Where("(description IS NULL OR btrim(description) = '')").
+			Where("btrim(source_url) <> ''")
+		if artifactID != "" {
+			artifactQuery = artifactQuery.Where("id = ?", artifactID)
+		}
+		if err := artifactQuery.Order("created_at").Find(&artifacts).Error; err != nil {
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("対象の作品を読み込めませんでした"), dryRun, 0, actor)
+			return
+		}
 	}
 	var files []model.FileObject
 	fileQuery := s.db.WithContext(ctx).
-		Where("(description IS NULL OR btrim(description) = '' OR uploaded_at IS NULL)").
 		Where("source_url IS NOT NULL AND btrim(source_url) <> ''").
 		Where("deleted_at IS NULL AND deletion_requested_at IS NULL")
+	switch target {
+	case backfillTargetUploadedAt:
+		fileQuery = fileQuery.Where("uploaded_at IS NULL")
+	case backfillTargetDescriptions:
+		fileQuery = fileQuery.Where("(description IS NULL OR btrim(description) = '')")
+	default:
+		fileQuery = fileQuery.Where("(description IS NULL OR btrim(description) = '' OR uploaded_at IS NULL)")
+	}
 	if artifactID != "" {
 		fileQuery = fileQuery.Where("artifact_id = ?", artifactID)
 	}
@@ -215,10 +241,14 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		return
 	}
 
-	blankArtifacts, err := s.blankArtifactIDs(ctx)
-	if err != nil {
-		s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, actor)
-		return
+	blankArtifacts := map[string]bool{}
+	if wantsDescriptions {
+		var err error
+		blankArtifacts, err = s.blankArtifactIDs(ctx)
+		if err != nil {
+			s.finalizeSourceDescriptionBackfill(runID, counts, errors.New("説明が空の作品を確認できませんでした"), dryRun, 0, actor)
+			return
+		}
 	}
 
 	total := len(artifacts) + len(files)
@@ -310,7 +340,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 		case err != nil:
 			recordFailure(label + ": " + err.Error())
 		default:
-			if fileDescription != "" {
+			if wantsDescriptions && fileDescription != "" {
 				if dryRun {
 					// The real run only fills blank descriptions, so a file whose
 					// description is already set must not be previewed as filled.
@@ -326,7 +356,7 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 					}
 				}
 			}
-			if uploadedAt != nil && file.UploadedAt == nil {
+			if wantsUploadedAt && uploadedAt != nil && file.UploadedAt == nil {
 				if dryRun {
 					counts.FilesDated++
 				} else {
@@ -350,17 +380,24 @@ func (s *Server) executeSourceDescriptionBackfill(runID string, dryRun bool, lim
 // loading targets still leaves a trace.
 func (s *Server) finalizeSourceDescriptionBackfill(runID string, counts sourceDescriptionBackfillCounts, runErr error, dryRun bool, processed int, actor *model.User) {
 	s.finishSourceDescriptionBackfill(runID, counts, runErr)
+	target := backfillTargetAll
+	s.sourceDescMu.Lock()
+	if s.sourceDescState.RunID == runID && s.sourceDescState.Target != "" {
+		target = s.sourceDescState.Target
+	}
+	s.sourceDescMu.Unlock()
 	result := "success"
 	if runErr != nil || counts.Failures > 0 {
 		result = "partial"
 	}
-	reason := fmt.Sprintf("dry_run=%t artifacts_filled=%d files_filled=%d skipped_password=%d skipped_manual_auth=%d failures=%d processed=%d",
-		dryRun, counts.ArtifactsFilled, counts.FilesFilled, counts.SkippedPassword, counts.SkippedManualAuth, counts.Failures, processed)
+	reason := fmt.Sprintf("target=%s dry_run=%t artifacts_filled=%d files_filled=%d files_dated=%d skipped_password=%d skipped_manual_auth=%d failures=%d processed=%d",
+		target, dryRun, counts.ArtifactsFilled, counts.FilesFilled, counts.FilesDated, counts.SkippedPassword, counts.SkippedManualAuth, counts.Failures, processed)
 	s.audit(nil, actor, "system", runID, "source_description.backfill", result, &reason)
 	if s.logger != nil {
 		s.logger.Info("source_description_backfill_finished",
-			"run_id", runID, "dry_run", dryRun, "artifacts_filled", counts.ArtifactsFilled,
-			"files_filled", counts.FilesFilled, "skipped_password", counts.SkippedPassword,
+			"run_id", runID, "target", target, "dry_run", dryRun, "artifacts_filled", counts.ArtifactsFilled,
+			"files_filled", counts.FilesFilled, "files_dated", counts.FilesDated,
+			"skipped_password", counts.SkippedPassword,
 			"skipped_manual_auth", counts.SkippedManualAuth, "failures", counts.Failures)
 	}
 }

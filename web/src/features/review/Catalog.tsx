@@ -22,7 +22,10 @@ import { FileRow } from "@/components/files/FileRow";
 import { ArtifactMetadataModal } from "@/features/review/ArtifactMetadataModal";
 import { FileMetadataModal } from "@/features/review/FileMetadataModal";
 import { useData } from "@/hooks/useData";
-import { useSourceDescriptionBackfill } from "@/hooks/useSourceDescriptionBackfill";
+import {
+	type SourceDescriptionTarget,
+	useSourceDescriptionBackfill,
+} from "@/hooks/useSourceDescriptionBackfill";
 import type { Obj } from "@/types/common";
 
 type CatalogProps = {
@@ -43,6 +46,8 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 	const [busy, setBusy] = useState(false);
 	const [backfillOpen, setBackfillOpen] = useState(false);
 	const [backfillDryRun, setBackfillDryRun] = useState(false);
+	const [backfillTarget, setBackfillTarget] =
+		useState<SourceDescriptionTarget>("all");
 	const [backfillTick, setBackfillTick] = useState(0);
 	const [form, setForm] = useState({
 		title: "",
@@ -102,7 +107,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 								type="button"
 								onClick={() => setBackfillOpen(true)}
 							>
-								<RefreshCw size={16} /> 説明を再取得
+								<RefreshCw size={16} /> 説明・投稿日時を再取得
 							</button>
 						)}
 						{role === "admin" && (
@@ -276,14 +281,30 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 			)}
 			{backfillOpen && (
 				<Modal
-					title="既存の説明・コメントを再取得"
+					title="既存の説明・コメント・投稿日時を再取得"
 					close={() => setBackfillOpen(false)}
 				>
 					<div className="form-stack">
 						<p>
 							uploader.jp の作品ページとファイルページを順に読み、<b>空欄の</b>
-							作品説明とファイルのコメントだけを補完します。既存の説明は上書きしません。
+							項目だけを補完します。既存の値は上書きしません。
 						</p>
+						<label>
+							再取得する項目
+							<select
+								value={backfillTarget}
+								onChange={(event) =>
+									setBackfillTarget(
+										event.target.value as SourceDescriptionTarget,
+									)
+								}
+								disabled={backfill.running}
+							>
+								<option value="all">説明・コメントと投稿日時</option>
+								<option value="descriptions">説明・コメントのみ</option>
+								<option value="uploaded_at">投稿日時のみ</option>
+							</select>
+						</label>
 						<p className="muted">
 							1件あたり約1.5秒かかります。この画面を閉じてもサーバー側で処理は継続します。
 							パスワードが必要なページで保存済みのパスワードがない場合や、CAPTCHA
@@ -324,7 +345,12 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 							<button
 								type="button"
 								className="primary"
-								onClick={() => backfill.start({ dryRun: backfillDryRun })}
+								onClick={() =>
+									backfill.start({
+										dryRun: backfillDryRun,
+										target: backfillTarget,
+									})
+								}
 								disabled={backfill.running}
 							>
 								{backfill.running

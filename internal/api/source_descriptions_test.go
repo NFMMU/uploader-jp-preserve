@@ -4,11 +4,11 @@ import "testing"
 
 func TestSourceDescriptionBackfillIsSingleFlight(t *testing.T) {
 	s := &Server{}
-	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, 10, "")
+	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, 10, "", backfillTargetAll)
 	if !started || runID == "" {
 		t.Fatalf("first start: runID=%q started=%v", runID, started)
 	}
-	secondRunID, secondStarted := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "")
+	secondRunID, secondStarted := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "", backfillTargetUploadedAt)
 	if secondStarted {
 		t.Fatal("a second backfill started while the first is running")
 	}
@@ -20,6 +20,17 @@ func TestSourceDescriptionBackfillIsSingleFlight(t *testing.T) {
 	}
 	if got := s.sourceDescriptionSnapshot("another-run")["status"]; got != "unknown" {
 		t.Fatalf("status for an unknown run = %v, want unknown", got)
+	}
+}
+
+func TestSourceDescriptionBackfillSnapshotReportsTarget(t *testing.T) {
+	s := &Server{}
+	runID, started := s.startSourceDescriptionBackfill("admin@example.com", true, 0, "", backfillTargetUploadedAt)
+	if !started {
+		t.Fatal("backfill did not start")
+	}
+	if got := s.sourceDescriptionSnapshot(runID)["target"]; got != backfillTargetUploadedAt {
+		t.Fatalf("target = %v, want %s", got, backfillTargetUploadedAt)
 	}
 }
 
@@ -47,7 +58,7 @@ func TestUploaderArtifactSourceURLCollapsesDownloadPages(t *testing.T) {
 
 func TestSourceDescriptionBackfillSnapshotReportsResult(t *testing.T) {
 	s := &Server{}
-	runID, _ := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "")
+	runID, _ := s.startSourceDescriptionBackfill("admin@example.com", false, 0, "", backfillTargetAll)
 	s.finishSourceDescriptionBackfill(runID, sourceDescriptionBackfillCounts{ArtifactsFilled: 3, FilesFilled: 5}, nil)
 	snapshot := s.sourceDescriptionSnapshot(runID)
 	if got := snapshot["status"]; got != "completed" {

@@ -29,6 +29,7 @@ export type SourceDescriptionStatus = {
 		| "unknown"
 		| "already_running";
 	run_id?: string;
+	target?: string;
 	dry_run?: boolean;
 	total?: number;
 	processed?: number;
@@ -41,18 +42,32 @@ export type SourceDescriptionStatus = {
 	recent_errors?: string[];
 };
 
+export type SourceDescriptionTarget = "all" | "descriptions" | "uploaded_at";
+
+function backfillLabel(target?: string): string {
+	switch (target) {
+		case "uploaded_at":
+			return "投稿日時";
+		case "descriptions":
+			return "説明・コメント";
+		default:
+			return "説明・コメント・投稿日時";
+	}
+}
+
 export function summarizeSourceDescriptionBackfill(
 	status: SourceDescriptionStatus | null,
 ): string {
 	if (!status) return "";
+	const label = backfillLabel(status.target);
 	if (status.status === "running") {
 		const total = Number(status.total || 0);
 		const processed = Number(status.processed || 0);
 		const progress = total ? `${processed}/${total}` : `${processed}`;
-		return `説明を再取得中…（${progress}${status.current ? `・${status.current}` : ""}）`;
+		return `${label}を再取得中…（${progress}${status.current ? `・${status.current}` : ""}）`;
 	}
 	if (status.status === "failed") {
-		return `説明の再取得に失敗しました: ${status.error || "不明なエラー"}`;
+		return `${label}の再取得に失敗しました: ${status.error || "不明なエラー"}`;
 	}
 	const counts = status.counts || {};
 	const parts: string[] = [];
@@ -65,8 +80,8 @@ export function summarizeSourceDescriptionBackfill(
 		parts.length > 0
 			? `${parts.join("・")}を${status.dry_run ? "補完します（プレビュー）" : "補完しました"}`
 			: status.dry_run
-				? "補完できる説明はありませんでした（プレビュー）"
-				: "新しく補完した説明はありませんでした";
+				? `補完できる${label}はありませんでした（プレビュー）`
+				: `新しく補完した${label}はありませんでした`;
 	const extras: string[] = [];
 	if (counts.skipped_password)
 		extras.push(`パスワード要 ${counts.skipped_password}件`);
@@ -119,7 +134,7 @@ export function useSourceDescriptionBackfill(
 				setNote(
 					"実行結果を確認できませんでした（サーバーの再起動などで状態が失われた可能性があります）",
 				);
-				notify("説明の再取得の実行結果を確認できませんでした");
+				notify("再取得の実行結果を確認できませんでした");
 				onFinished();
 				return;
 			}
@@ -151,7 +166,7 @@ export function useSourceDescriptionBackfill(
 			setRunning(false);
 			setNote("結果未確認（サーバー側では継続している可能性があります）");
 			notify(
-				"説明の再取得の完了を確認できませんでした。時間をおいて再度確認してください。",
+				"再取得の完了を確認できませんでした。時間をおいて再度確認してください。",
 			);
 			return;
 		}
@@ -209,8 +224,12 @@ export function useSourceDescriptionBackfill(
 		};
 	}, []);
 
-	const start = async (options?: { dryRun?: boolean }) => {
+	const start = async (options?: {
+		dryRun?: boolean;
+		target?: SourceDescriptionTarget;
+	}) => {
 		if (running) return;
+		const label = backfillLabel(options?.target);
 		// Claim the screen immediately: monitors and restore responses that land
 		// after this click, including while the POST is in flight, are ignored.
 		// The generation also separates two monitors that share a run id.
@@ -228,7 +247,10 @@ export function useSourceDescriptionBackfill(
 			const response = await api("/admin/source-descriptions/backfill", {
 				method: "POST",
 				signal: controller.signal,
-				body: JSON.stringify({ dry_run: Boolean(options?.dryRun) }),
+				body: JSON.stringify({
+					dry_run: Boolean(options?.dryRun),
+					target: options?.target ?? "all",
+				}),
 			});
 			window.clearTimeout(requestTimeout);
 			if (!alive.current) return;
@@ -236,16 +258,16 @@ export function useSourceDescriptionBackfill(
 			if (!runId) {
 				setRunning(false);
 				setNote("結果未確認（実行IDを取得できませんでした）");
-				notify("説明の再取得の実行IDを取得できませんでした");
+				notify(`${label}の実行IDを取得できませんでした`);
 				return;
 			}
 			if (response.status === "already_running") {
-				notify("説明の再取得は実行中です（完了を待機します）");
+				notify(`${label}の再取得は実行中です（完了を待機します）`);
 			} else {
 				notify(
 					options?.dryRun
-						? "説明の再取得をプレビューします（書き込みなし）"
-						: "説明の再取得を開始しました",
+						? `${label}の再取得をプレビューします（書き込みなし）`
+						: `${label}の再取得を開始しました`,
 				);
 			}
 			guard.adopt(runId, gen);
@@ -256,7 +278,7 @@ export function useSourceDescriptionBackfill(
 			notify(
 				error instanceof Error
 					? error.message
-					: "説明の再取得を開始できませんでした",
+					: `${label}を開始できませんでした`,
 			);
 		}
 	};
