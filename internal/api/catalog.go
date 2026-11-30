@@ -238,6 +238,63 @@ func (s *Server) getArtifact(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"artifact": artifact, "files": files, "related_requests": relatedRequests})
 }
 
+// errArtifactHasFiles reports that an artifact cannot be deleted yet because
+// active files still belong to it.
+type errArtifactHasFiles struct {
+	fileCount int64
+}
+
+func (e *errArtifactHasFiles) Error() string {
+	return "artifact still contains files"
+}
+
+// deleteArtifact soft-deletes an artifact. Only administrators may delete a
+// work, and only once every file it contained has been removed. The row stays
+// in the database so audits and history keep referring to it.
+func (s *Server) deleteArtifact(c *gin.Context) {
+	actor, ok := hooks.CurrentUser(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "authentication required"})
+		return
+	}
+	if err := uuid.Validate(c.Param("id")); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "artifact not found"})
+		return
+	}
+	db := s.db.WithContext(c.Request.Context())
+	err := db.Transaction(func(tx *gorm.DB) error {
+		var artifact model.Artifact
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&artifact, "id = ?", c.Param("id")).Error; err != nil {
+			return err
+		}
+		var fileCount int64
+		if err := tx.Model(&model.FileObject{}).
+			Where("artifact_id = ? AND deleted_at IS NULL", artifact.ID).
+			Count(&fileCount).Error; err != nil {
+			return err
+		}
+		if fileCount > 0 {
+			return &errArtifactHasFiles{fileCount: fileCount}
+		}
+		return tx.Delete(&artifact).Error
+	})
+	if err != nil {
+		var hasFiles *errArtifactHasFiles
+		if errors.As(err, &hasFiles) {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":      "artifact still contains files; delete every file first",
+				"file_count": hasFiles.fileCount,
+			})
+			return
+		}
+		notFoundOrError(c, err, "artifact")
+		return
+	}
+	s.audit(c, &actor, "artifact", c.Param("id"), "artifact.delete", "success", nil)
+	c.Status(http.StatusNoContent)
+}
+
 // fileObjectPayload is the shared request body for creating a file object and
 // for replacing one with a new version.
 type fileObjectPayload struct {
@@ -373,11 +430,12 @@ func (s *Server) fileCatalogQuery(c *gin.Context) (*gorm.DB, error) {
 			OR file_objects.source_url COLLATE public."case_insensitive" LIKE ?
 			OR artifact_id IN (
 				SELECT id FROM artifacts
-				WHERE CAST(id AS TEXT) COLLATE public."case_insensitive" LIKE ?
+				WHERE deleted_at IS NULL
+				AND (CAST(id AS TEXT) COLLATE public."case_insensitive" LIKE ?
 				OR title COLLATE public."case_insensitive" LIKE ?
 				OR COALESCE(creator_name, '') COLLATE public."case_insensitive" LIKE ?
 				OR source_url COLLATE public."case_insensitive" LIKE ?
-				OR (? <> '' AND source_url = ?)
+				OR (? <> '' AND source_url = ?))
 			)
 		)`, pattern, pattern, pattern, fileSourceURL, fileSourceURL, sourceURLPattern, pattern, pattern, pattern, sourceURLPattern, artifactSourceURL, artifactSourceURL)
 	}

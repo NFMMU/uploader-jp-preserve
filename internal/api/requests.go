@@ -273,6 +273,7 @@ func (s *Server) listPublicRequests(c *gin.Context) {
 				SELECT 1 FROM artifacts a
 				LEFT JOIN file_objects f ON f.id = public_requests.file_object_id
 				WHERE a.id = COALESCE(public_requests.artifact_id, f.artifact_id)
+				AND a.deleted_at IS NULL
 				AND strpos(a.title COLLATE public."case_insensitive", ?) > 0
 			)
 		)`, searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, sourceURLMatch, searchTerm, searchTerm, searchTerm)
@@ -303,7 +304,7 @@ func (s *Server) listPublicRequests(c *gin.Context) {
 		if err := query.Select(`public_requests.*, f.original_filename AS linked_file_name,
 			a.title AS linked_artifact_title, COALESCE(public_requests.artifact_id, f.artifact_id) AS linked_artifact_id`).
 			Joins("LEFT JOIN file_objects f ON f.id = public_requests.file_object_id").
-			Joins("LEFT JOIN artifacts a ON a.id = COALESCE(public_requests.artifact_id, f.artifact_id)").
+			Joins("LEFT JOIN artifacts a ON a.id = COALESCE(public_requests.artifact_id, f.artifact_id) AND a.deleted_at IS NULL").
 			Order(order).
 			Scan(&rows).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list requests"})

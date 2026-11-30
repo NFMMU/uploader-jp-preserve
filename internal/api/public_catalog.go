@@ -379,7 +379,7 @@ func (s *Server) getPublicFile(c *gin.Context) {
 		SELECT DISTINCT f.id, f.artifact_id, a.title AS artifact_title, f.original_filename,
 			f.size_bytes, f.media_type, f.description, f.uploaded_at, f.created_at
 		FROM file_objects f
-		JOIN artifacts a ON a.id = f.artifact_id
+		JOIN artifacts a ON a.id = f.artifact_id AND a.deleted_at IS NULL
 		JOIN placements p ON p.file_object_id = f.id AND p.status = 'verified'
 		JOIN nodes n ON n.id = p.node_id AND n.status = 'online' AND n.last_seen_at >= ?
 		WHERE f.id = ? AND f.deleted_at IS NULL AND f.public_download_enabled = TRUE

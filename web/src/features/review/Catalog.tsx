@@ -8,6 +8,7 @@ import {
 	Plus,
 	RefreshCw,
 	Search,
+	Trash2,
 } from "lucide-react";
 import type React from "react";
 import { useEffect, useRef, useState } from "react";
@@ -580,6 +581,38 @@ export function Catalog({ api, refresh, notify, role }: CatalogProps) {
 		}
 	}
 
+	async function deleteArtifactRecord() {
+		if (!artifactRecord || busy) return;
+		const title =
+			typeof artifactRecord.title === "string" && artifactRecord.title.trim()
+				? artifactRecord.title
+				: "この作品";
+		if (
+			!window.confirm(
+				`「${title}」を削除します。作品内にファイルが残っている場合は削除できません。よろしいですか？`,
+			)
+		)
+			return;
+		setBusy(true);
+		try {
+			await api(`/catalog/artifacts/${encodeURIComponent(artifactRecord.id)}`, {
+				method: "DELETE",
+			});
+			notify("作品を削除しました");
+			setRefreshDummy((x) => x + 1);
+			nav("/admin/review?tab=files");
+		} catch (error) {
+			const message = (error as Error).message;
+			notify(
+				message.includes("still contains files")
+					? "作品内にファイルが残っているため削除できません。先にファイルを削除してください。"
+					: message,
+			);
+		} finally {
+			setBusy(false);
+		}
+	}
+
 	async function deleteSingleFile(id: string) {
 		if (!window.confirm("このファイルを各保存ノードから物理削除しますか？"))
 			return;
@@ -909,6 +942,16 @@ export function Catalog({ api, refresh, notify, role }: CatalogProps) {
 									<Plus size={16} /> ファイルを追加
 								</button>
 							)}
+						{linkedArtifactID && artifactRecord && role === "admin" && (
+							<button
+								className="danger-btn"
+								type="button"
+								disabled={busy}
+								onClick={deleteArtifactRecord}
+							>
+								<Trash2 size={16} /> 作品を削除
+							</button>
+						)}
 						{role === "admin" && !linkedArtifactID && (
 							<button
 								className="primary"
