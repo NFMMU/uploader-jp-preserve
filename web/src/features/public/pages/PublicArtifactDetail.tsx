@@ -19,8 +19,7 @@ export function PublicArtifactDetail() {
 
 	const [item, setItem] = useState<PublicArtifact | null>(null);
 	const [query, setQuery] = useState("");
-	const [submitted, setSubmitted] = useState("");
-	const [reloadKey, setReloadKey] = useState(0);
+	const [request, setRequest] = useState({ q: "" });
 	const [page, setPage] = useState(1);
 	const [limit, setLimit] = useState(20);
 	const [total, setTotal] = useState(0);
@@ -34,7 +33,7 @@ export function PublicArtifactDetail() {
 		setError("");
 
 		publicAPI<PublicArtifactDetailResponse>(
-			`/public/artifacts/${encodeURIComponent(id)}?q=${encodeURIComponent(submitted)}&page=${page}&limit=${limit}`,
+			`/public/artifacts/${encodeURIComponent(id)}?q=${encodeURIComponent(request.q)}&page=${page}&limit=${limit}`,
 		)
 			.then((data) => {
 				if (active) {
@@ -53,14 +52,14 @@ export function PublicArtifactDetail() {
 		return () => {
 			active = false;
 		};
-	}, [id, submitted, reloadKey, page, limit]);
+	}, [id, request, page, limit]);
 
 	function search(event: FormEvent) {
 		event.preventDefault();
 		setPage(1);
-		setSubmitted(query.trim());
-		// Re-submitting the same term must still retry after a failed request.
-		setReloadKey((value) => value + 1);
+		// A new object re-runs the effect even when the query is unchanged, so
+		// re-submitting the same term retries after a failed request.
+		setRequest({ q: query.trim() });
 	}
 
 	if (loading && !item) {
@@ -134,8 +133,8 @@ export function PublicArtifactDetail() {
 				<p className="public-muted">ファイルを読み込み中…</p>
 			) : item.files.length === 0 ? (
 				<p className="public-muted">
-					{submitted
-						? `「${submitted}」に一致するファイルはありません。`
+					{request.q
+						? `「${request.q}」に一致するファイルはありません。`
 						: "公開できるファイルはありません。"}
 				</p>
 			) : (
