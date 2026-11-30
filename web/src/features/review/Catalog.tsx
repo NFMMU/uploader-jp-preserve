@@ -48,6 +48,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 	const [backfillDryRun, setBackfillDryRun] = useState(false);
 	const [backfillTarget, setBackfillTarget] =
 		useState<SourceDescriptionTarget>("all");
+	const [backfillOverwrite, setBackfillOverwrite] = useState(false);
 	const [backfillTick, setBackfillTick] = useState(0);
 	const [form, setForm] = useState({
 		title: "",
@@ -286,8 +287,15 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 				>
 					<div className="form-stack">
 						<p>
-							uploader.jp の作品ページとファイルページを順に読み、<b>空欄の</b>
-							項目だけを補完します。既存の値は上書きしません。
+							uploader.jp
+							の作品ページとファイルページを順に読み、選択した項目を取得します。
+							{backfillOverwrite ? (
+								<b>既存の説明もすべて上書きします。</b>
+							) : (
+								<>
+									<b>空欄の</b>項目だけを補完し、既存の値は上書きしません。
+								</>
+							)}
 						</p>
 						<label>
 							再取得する項目
@@ -319,6 +327,15 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 							/>{" "}
 							書き込まずに対象件数だけ確認する
 						</label>
+						<label>
+							<input
+								type="checkbox"
+								checked={backfillOverwrite}
+								onChange={(event) => setBackfillOverwrite(event.target.checked)}
+								disabled={backfill.running || backfillTarget === "uploaded_at"}
+							/>{" "}
+							既存の説明も上書きする（空欄以外も更新・投稿日時は対象外）
+						</label>
 						{backfill.summary && (
 							<p className="muted" aria-live="polite">
 								{backfill.summary}
@@ -348,6 +365,7 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 								onClick={() =>
 									backfill.start({
 										dryRun: backfillDryRun,
+										overwrite: backfillOverwrite,
 										target: backfillTarget,
 									})
 								}
@@ -357,7 +375,9 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 									? "取得中…"
 									: backfillDryRun
 										? "プレビュー開始"
-										: "開始"}
+										: backfillOverwrite
+											? "上書き開始"
+											: "開始"}
 							</button>
 						</div>
 					</div>

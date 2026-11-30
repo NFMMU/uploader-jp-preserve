@@ -31,6 +31,7 @@ export type SourceDescriptionStatus = {
 	run_id?: string;
 	target?: string;
 	dry_run?: boolean;
+	overwrite?: boolean;
 	total?: number;
 	processed?: number;
 	current?: string;
@@ -76,12 +77,16 @@ export function summarizeSourceDescriptionBackfill(
 	if (counts.files_filled)
 		parts.push(`ファイルのコメント ${counts.files_filled}件`);
 	if (counts.files_dated) parts.push(`投稿日時 ${counts.files_dated}件`);
+	// The overwrite option only replaces descriptions; an uploaded_at run still
+	// only fills blanks.
+	const verb =
+		status.overwrite && status.target !== "uploaded_at" ? "上書き" : "補完";
 	const base =
 		parts.length > 0
-			? `${parts.join("・")}を${status.dry_run ? "補完します（プレビュー）" : "補完しました"}`
+			? `${parts.join("・")}を${verb}${status.dry_run ? "します（プレビュー）" : "しました"}`
 			: status.dry_run
-				? `補完できる${label}はありませんでした（プレビュー）`
-				: `新しく補完した${label}はありませんでした`;
+				? `${verb}できる${label}はありませんでした（プレビュー）`
+				: `新しく${verb}した${label}はありませんでした`;
 	const extras: string[] = [];
 	if (counts.skipped_password)
 		extras.push(`パスワード要 ${counts.skipped_password}件`);
@@ -226,6 +231,7 @@ export function useSourceDescriptionBackfill(
 
 	const start = async (options?: {
 		dryRun?: boolean;
+		overwrite?: boolean;
 		target?: SourceDescriptionTarget;
 	}) => {
 		if (running) return;
@@ -249,6 +255,7 @@ export function useSourceDescriptionBackfill(
 				signal: controller.signal,
 				body: JSON.stringify({
 					dry_run: Boolean(options?.dryRun),
+					overwrite: Boolean(options?.overwrite),
 					target: options?.target ?? "all",
 				}),
 			});
@@ -277,10 +284,16 @@ export function useSourceDescriptionBackfill(
 						: "再取得は実行中です（完了を待機します）",
 				);
 			} else {
+				const overwrite =
+					Boolean(options?.overwrite) && options?.target !== "uploaded_at";
 				notify(
 					options?.dryRun
-						? `${label}の再取得をプレビューします（書き込みなし）`
-						: `${label}の再取得を開始しました`,
+						? overwrite
+							? `${label}を既存の値も含めて上書きするプレビューを実行します（書き込みなし）`
+							: `${label}の再取得をプレビューします（書き込みなし）`
+						: overwrite
+							? `${label}を既存の値も含めて上書きします`
+							: `${label}の再取得を開始しました`,
 				);
 			}
 			guard.adopt(runId, gen);
