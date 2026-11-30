@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const agentVersion = "0.5.3"
+const agentVersion = "0.5.4"
 
 type config struct {
 	APIURL              string
