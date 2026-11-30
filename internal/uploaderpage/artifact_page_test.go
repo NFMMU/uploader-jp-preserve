@@ -29,6 +29,8 @@ func TestIsFilePageURL(t *testing.T) {
 		"https://uu.getuploader.com/ut_minami/download/77?step=2": true,
 		"https://uu.getuploader.com/ut_minami":                    false,
 		"https://uu.getuploader.com/ut_minami/":                   false,
+		"https://uu.getuploader.com/ut_minami?page=2":             false,
+		"/ut_minami/download/9":                                   true,
 		"https://uploader.jp/blazeraptor/download/9":              true,
 		"https://uploader.jp/blazeraptor":                         false,
 		"https://example.com/user/download/9":                     false,

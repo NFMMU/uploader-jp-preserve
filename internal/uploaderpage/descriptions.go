@@ -50,11 +50,18 @@ func ExtractDescriptions(root *xhtml.Node, filePage bool) (artifactDescription, 
 	if root == nil {
 		return "", ""
 	}
+	// A file page leads with one instruction. Once it is skipped, the next
+	// "lead" is the uploader's real description even if it mentions downloads,
+	// so the skip is not applied again.
+	skippedInstruction := false
 	var walk func(*xhtml.Node)
 	walk = func(node *xhtml.Node) {
 		if node.Type == xhtml.ElementNode {
 			if artifactDescription == "" && hasClass(node, "lead") {
-				if !filePage || !isDownloadInstruction(node) {
+				switch {
+				case filePage && !skippedInstruction && isDownloadInstruction(node):
+					skippedInstruction = true
+				default:
 					artifactDescription = NormalizedText(node)
 				}
 			}

@@ -44,11 +44,24 @@ func ArtifactPageURL(stored string) string {
 // rather than the uploader's own listing page. It lets callers tell
 // ExtractDescriptions which page shape it is parsing.
 func IsFilePageURL(raw string) bool {
-	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
-	if trimmed == "" {
+	// Only the path decides. A query string on an uploader root
+	// ("/name?page=2") is still the uploader page, not a file page.
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
 		return false
 	}
-	return ArtifactPageURL(trimmed) != trimmed
+	// Uploader hosts only; a relative stored path has no host and is checked by
+	// its segments alone.
+	if host := u.Hostname(); host != "" && !isUploaderHost(host) {
+		return false
+	}
+	segments := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
+	for i, segment := range segments {
+		if i > 0 && strings.EqualFold(segment, "download") {
+			return true
+		}
+	}
+	return false
 }
 
 func isUploaderHost(host string) bool {

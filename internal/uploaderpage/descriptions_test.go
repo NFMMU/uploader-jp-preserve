@@ -90,6 +90,20 @@ func TestExtractDescriptionsLeavesArtifactEmptyForInstructionOnly(t *testing.T) 
 	}
 }
 
+func TestExtractDescriptionsKeepsDescriptionAfterInstruction(t *testing.T) {
+	// The description repeated on a file page can itself look like an
+	// instruction. Only the first instruction is skipped; the next "lead" is
+	// kept so the uploader's description is never lost.
+	doc := parse(t, `<html><body>
+		<h1 class="lead"><a href="https://uu.getuploader.com/ut_minami/">MINAMI☆の実験場</a> より、<strong>autotama.zip</strong> をダウンロードします。</h1>
+		<h3 class="lead"><a href="/latest">こちら</a>より<strong>最新版</strong>をダウンロードします。</h3>
+	</body></html>`)
+	artifactDescription, _ := ExtractDescriptions(doc, true)
+	if artifactDescription != "こちら より 最新版 をダウンロードします。" {
+		t.Fatalf("unexpected artifact description: %q", artifactDescription)
+	}
+}
+
 func TestExtractDescriptionsKeepsFilePageDescriptionMentioningDownloads(t *testing.T) {
 	// The phrase alone must not drop a real description: only the instruction's
 	// link-and-<strong> structure marks the download sentence.
