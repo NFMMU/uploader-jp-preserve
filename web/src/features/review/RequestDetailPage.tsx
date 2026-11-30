@@ -417,7 +417,6 @@ export function RequestDetailPage({
 				title: req.title || "保全リクエスト",
 				creator_name: req.creator_name || undefined,
 				source_url: req.source_url,
-				description: req.details || undefined,
 			}),
 		});
 		await api(`/moderation/public-requests/${req.id}`, {

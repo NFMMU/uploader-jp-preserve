@@ -821,15 +821,13 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 						}
 					}
 					if targetArtifactID == nil {
-						artifactDescription := publicRequest.Details
-						if req.Details != nil {
-							artifactDescription = *req.Details
-						}
+						// The request details are the applicant's note, not the
+						// artifact's description, so leave the description empty
+						// until the real one is fetched from the source page.
 						artifact := model.Artifact{
 							Title:       strings.TrimSpace(valueOrEmpty(publicRequest.Title)),
 							CreatorName: publicRequest.CreatorName,
 							SourceURL:   artifactSourceURL,
-							Description: &artifactDescription,
 						}
 						if req.Title != nil {
 							artifact.Title = strings.TrimSpace(*req.Title)
