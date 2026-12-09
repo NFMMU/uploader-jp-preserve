@@ -450,13 +450,13 @@ export function RequestDetailPage({
 			);
 			return;
 		}
-		const thisRequestId = request.id;
+		const thisPostId = `${request.id}-${Date.now()}`;
 		setMisskeyBusy(true);
 		setMisskeyError("");
 		setMisskeyMessage("");
 		setMisskeyPosted(false);
-		setMisskeyResultRequestId(thisRequestId);
-		currentMisskeyRequestIdRef.current = thisRequestId;
+		setMisskeyResultRequestId(thisPostId);
+		currentMisskeyRequestIdRef.current = thisPostId;
 		try {
 			const result = await api(
 				`/moderation/public-requests/${request.id}/misskey-post`,
@@ -470,17 +470,17 @@ export function RequestDetailPage({
 					}),
 				},
 			);
-			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+			if (currentMisskeyRequestIdRef.current === thisPostId) {
 				setMisskeyMessage(result.note_url || "");
 				setMisskeyPosted(true);
 				notify("Misskey に投稿しました");
 			}
 		} catch (e) {
-			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+			if (currentMisskeyRequestIdRef.current === thisPostId) {
 				setMisskeyError((e as Error).message);
 			}
 		} finally {
-			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+			if (currentMisskeyRequestIdRef.current === thisPostId) {
 				setMisskeyBusy(false);
 			}
 		}
