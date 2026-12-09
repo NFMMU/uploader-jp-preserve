@@ -222,6 +222,7 @@ type publicRequestListItem struct {
 	model.PublicRequest
 	HasSourcePassword   bool   `json:"has_source_password"`
 	AuthorAssigned      bool   `json:"author_assigned"`
+	HasPublicFiles      bool   `json:"has_public_files"`
 	LinkedFileName      string `json:"linked_file_name,omitempty"`
 	LinkedArtifactTitle string `json:"linked_artifact_title,omitempty"`
 }
@@ -313,7 +314,9 @@ func (s *Server) listPublicRequests(c *gin.Context) {
 		items := make([]publicRequestListItem, 0, len(rows))
 		for _, row := range rows {
 			item := row.Item
-			if item.SourceURL != nil { item.SourceURL = new(uploaderSourceURLForAccess(*item.SourceURL)) }
+			if item.SourceURL != nil {
+				item.SourceURL = new(uploaderSourceURLForAccess(*item.SourceURL))
+			}
 			item.ArtifactID = row.LinkedArtifactID
 			item.HasSourcePassword = item.SourcePasswordEncrypted != nil && *item.SourcePasswordEncrypted != ""
 			items = append(items, item)
@@ -331,7 +334,9 @@ func (s *Server) listPublicRequests(c *gin.Context) {
 
 	items := make([]publicRequestListItem, 0, len(requests))
 	for _, request := range requests {
-		if request.SourceURL != nil { request.SourceURL = new(uploaderSourceURLForAccess(*request.SourceURL)) }
+		if request.SourceURL != nil {
+			request.SourceURL = new(uploaderSourceURLForAccess(*request.SourceURL))
+		}
 		item := publicRequestListItem{PublicRequest: request, HasSourcePassword: request.SourcePasswordEncrypted != nil && *request.SourcePasswordEncrypted != ""}
 		artifactID := request.ArtifactID
 		if request.FileObjectID != nil {
@@ -364,7 +369,9 @@ func (s *Server) getPublicRequest(c *gin.Context) {
 		return
 	}
 
-	if request.SourceURL != nil { request.SourceURL = new(uploaderSourceURLForAccess(*request.SourceURL)) }
+	if request.SourceURL != nil {
+		request.SourceURL = new(uploaderSourceURLForAccess(*request.SourceURL))
+	}
 	item := publicRequestListItem{
 		PublicRequest: request,
 		HasSourcePassword: request.SourcePasswordEncrypted != nil &&
@@ -415,6 +422,14 @@ func (s *Server) getPublicRequest(c *gin.Context) {
 			})
 			return
 		}
+		hasPublic, err := s.artifactHasPublicFile(c.Request.Context(), *artifactID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"error": "could not check public files",
+			})
+			return
+		}
+		item.HasPublicFiles = hasPublic
 	}
 
 	c.JSON(http.StatusOK, gin.H{"item": item})
@@ -477,11 +492,11 @@ func (s *Server) listAuthors(c *gin.Context) {
 		items = append(items, authorView{ID: user.ID, Email: user.Email, DisplayName: user.DisplayName})
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"items": items,
-		"page": page,
+		"items":     items,
+		"page":      page,
 		"page_size": pageSize,
-		"total": total,
-		"has_more": int64(page*pageSize) < total,
+		"total":     total,
+		"has_more":  int64(page*pageSize) < total,
 	})
 }
 
@@ -497,9 +512,9 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 		Reason       string  `json:"reason" binding:"required,min=3,max=2000"`
 		ArtifactID   *string `json:"artifact_id" binding:"omitempty,uuid"`
 		FileObjectID *string `json:"file_object_id" binding:"omitempty,uuid"`
-		AuthorMode   string `json:"author_mode"`
-		AuthorUserID string `json:"author_user_id"`
-		AuthorEmail  string `json:"author_email"`
+		AuthorMode   string  `json:"author_mode"`
+		AuthorUserID string  `json:"author_user_id"`
+		AuthorEmail  string  `json:"author_email"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -769,7 +784,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 				if req.AuthorMode != "existing" && req.AuthorMode != "create" {
 					return errors.New("author assignment is required when accepting a preservation request")
 				}
-	
+
 				// A request may reference only a file. Reuse that file's artifact
 				// rather than creating a new artifact and assigning the author to it.
 				if targetFileID != nil {
@@ -793,7 +808,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 						assignedArtifactID = targetFile.ArtifactID
 					}
 				}
-	
+
 				if targetArtifactID == nil {
 					if publicRequest.SourceURL == nil {
 						return errors.New("preservation request has no source URL")
@@ -843,7 +858,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 						assignedArtifactID = artifact.ID
 					}
 				}
-	
+
 				if req.AuthorMode == "existing" {
 					if _, err := uuid.Parse(req.AuthorUserID); err != nil {
 						return errors.New("a valid existing author must be selected")
@@ -865,7 +880,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 					if emailErr != nil || parsedEmail.Address != email || len(email) > 320 {
 						return errors.New("a valid email address is required to create an author")
 					}
-	
+
 					passwordBytes := make([]byte, 24)
 					if _, err := rand.Read(passwordBytes); err != nil {
 						return err
@@ -875,7 +890,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 					if err != nil {
 						return err
 					}
-	
+
 					displayName := strings.TrimSpace(valueOrEmpty(publicRequest.CreatorName))
 					if displayName == "" {
 						displayName = strings.TrimSpace(valueOrEmpty(publicRequest.Title))
@@ -884,7 +899,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 						displayName = strings.Split(email, "@")[0]
 					}
 					displayName = limitAuthorDisplayName(displayName)
-	
+
 					author := model.User{
 						Email:        email,
 						PasswordHash: string(hash),
@@ -896,7 +911,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 					}
 					assignedAuthorID = author.ID
 				}
-	
+
 				if err := tx.Exec(
 					"INSERT INTO author_artifact (user_id, artifact_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
 					assignedAuthorID,
@@ -905,7 +920,7 @@ func (s *Server) patchPublicRequest(c *gin.Context) {
 					return err
 				}
 				updates["artifact_id"] = *targetArtifactID
-	
+
 				assignmentAudit := model.AuditLog{
 					ActorID:    &actor.ID,
 					ActorLabel: actor.Email,

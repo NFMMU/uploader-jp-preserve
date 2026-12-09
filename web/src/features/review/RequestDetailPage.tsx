@@ -201,6 +201,13 @@ export function RequestDetailPage({
 	const [downloadingFileID, setDownloadingFileID] = useState("");
 	const [intakeIngesting, setIntakeIngesting] = useState(false);
 	const [intakeIngestMessage, setIntakeIngestMessage] = useState("");
+	const [misskeyTag, setMisskeyTag] = useState("");
+	const [misskeyDistributor, setMisskeyDistributor] = useState("");
+	const [misskeyGenre, setMisskeyGenre] = useState("");
+	const [misskeyUploader, setMisskeyUploader] = useState("");
+	const [misskeyBusy, setMisskeyBusy] = useState(false);
+	const [misskeyMessage, setMisskeyMessage] = useState("");
+	const [misskeyError, setMisskeyError] = useState("");
 	const [candidates, setCandidates] = useState<Obj[]>([]);
 	const [selectedURLs, setSelectedURLs] = useState<string[]>([]);
 	const [isTitleEditing, setIsTitleEditing] = useState<boolean>(false);
@@ -223,6 +230,22 @@ export function RequestDetailPage({
 	useEffect(() => {
 		setTitle(request?.title || "");
 	}, [request?.id, request?.title]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 別の申請を開いたら Misskey 投稿フォームを初期化する
+	useEffect(() => {
+		setMisskeyTag("");
+		setMisskeyDistributor(String(request?.creator_name || ""));
+		setMisskeyGenre("");
+		setMisskeyUploader(
+			String(
+				request?.title ||
+					request?.linked_artifact_title ||
+					request?.linked_file_name ||
+					"",
+			),
+		);
+		setMisskeyMessage("");
+		setMisskeyError("");
+	}, [request?.id]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 申請が変わったときだけ author 候補を読み直す
 	useEffect(() => {
 		if (request?.request_type !== "preservation") return;
@@ -391,6 +414,42 @@ export function RequestDetailPage({
 			notify((e as Error).message);
 		} finally {
 			setSaving(false);
+		}
+	}
+	async function postToMisskey() {
+		if (!request) return;
+		if (
+			!misskeyDistributor.trim() ||
+			!misskeyGenre.trim() ||
+			!misskeyUploader.trim()
+		) {
+			setMisskeyError(
+				"配布者名・ジャンル・アップローダー名を入力してください。",
+			);
+			return;
+		}
+		setMisskeyBusy(true);
+		setMisskeyError("");
+		setMisskeyMessage("");
+		try {
+			const result = await api(
+				`/moderation/public-requests/${request.id}/misskey-post`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						distributor_name: misskeyDistributor.trim(),
+						genre: misskeyGenre.trim(),
+						uploader_name: misskeyUploader.trim(),
+						tag: misskeyTag.trim(),
+					}),
+				},
+			);
+			setMisskeyMessage(String(result.note_url || "投稿しました"));
+			notify("Misskey に投稿しました");
+		} catch (e) {
+			setMisskeyError((e as Error).message);
+		} finally {
+			setMisskeyBusy(false);
 		}
 	}
 	async function copyCredential(value: string, field: string) {
@@ -1250,6 +1309,93 @@ export function RequestDetailPage({
 							</div>
 						</section>
 					)}
+					{role === "admin" &&
+						request.request_type === "preservation" &&
+						request.has_public_files && (
+							<section className="panel request-action-panel">
+								<div className="panel-head">
+									<div>
+										<h2>Misskeyで告知</h2>
+										<p>
+											公開ファイルがある作品を Misskey
+											に投稿して保全決定を告知します。
+										</p>
+									</div>
+								</div>
+								<div className="form-stack">
+									<label>
+										タグ（任意）
+										<input
+											value={misskeyTag}
+											onChange={(e) => setMisskeyTag(e.target.value)}
+											maxLength={80}
+											placeholder="例: 東方Project"
+										/>
+										<small># は自動で付きます。空白は詰めて投稿します。</small>
+									</label>
+									<label>
+										配布者名 *
+										<input
+											value={misskeyDistributor}
+											onChange={(e) => setMisskeyDistributor(e.target.value)}
+											maxLength={120}
+											required
+										/>
+									</label>
+									<label>
+										ジャンル *
+										<input
+											value={misskeyGenre}
+											onChange={(e) => setMisskeyGenre(e.target.value)}
+											maxLength={120}
+											placeholder="例: ゲーム"
+											required
+										/>
+									</label>
+									<label>
+										アップローダー名 *
+										<input
+											value={misskeyUploader}
+											onChange={(e) => setMisskeyUploader(e.target.value)}
+											maxLength={120}
+											required
+										/>
+									</label>
+									<button
+										type="button"
+										className="primary wide"
+										disabled={
+											misskeyBusy ||
+											!misskeyDistributor.trim() ||
+											!misskeyGenre.trim() ||
+											!misskeyUploader.trim()
+										}
+										onClick={postToMisskey}
+									>
+										{misskeyBusy ? "投稿中…" : "Misskeyに投稿"}
+									</button>
+									{misskeyError && (
+										<p className="public-error">{misskeyError}</p>
+									)}
+									{misskeyMessage && (
+										<div className="info-card">
+											<div>
+												<b>投稿しました</b>
+												<p>
+													<a
+														href={misskeyMessage}
+														target="_blank"
+														rel="noreferrer"
+													>
+														{misskeyMessage}
+													</a>
+												</p>
+											</div>
+										</div>
+									)}
+								</div>
+							</section>
+						)}
 					{role === "admin" &&
 						["redistribution_assistance", "publisher_assistance"].includes(
 							request.request_type,
