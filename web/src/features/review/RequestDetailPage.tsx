@@ -221,8 +221,9 @@ export function RequestDetailPage({
 	const [misskeyMessage, setMisskeyMessage] = useState("");
 	const [misskeyPosted, setMisskeyPosted] = useState(false);
 	const [misskeyError, setMisskeyError] = useState("");
-	const [misskeyResultRequestId, setMisskeyResultRequestId] = useState("");
+	const [_misskeyResultRequestId, setMisskeyResultRequestId] = useState("");
 	const currentMisskeyRequestIdRef = useRef<string>("");
+	const postCounterRef = useRef(0);
 	const [candidates, setCandidates] = useState<Obj[]>([]);
 	const [selectedURLs, setSelectedURLs] = useState<string[]>([]);
 	const [isTitleEditing, setIsTitleEditing] = useState<boolean>(false);
@@ -450,7 +451,7 @@ export function RequestDetailPage({
 			);
 			return;
 		}
-		const thisPostId = `${request.id}-${Date.now()}`;
+		const thisPostId = `${request.id}-${++postCounterRef.current}`;
 		setMisskeyBusy(true);
 		setMisskeyError("");
 		setMisskeyMessage("");
@@ -1410,7 +1411,7 @@ export function RequestDetailPage({
 									{misskeyError && (
 										<p className="public-error">{misskeyError}</p>
 									)}
-									{misskeyPosted && misskeyResultRequestId === request?.id && (
+									{misskeyPosted && (
 										<div className="info-card">
 											<div>
 												<b>投稿しました</b>
