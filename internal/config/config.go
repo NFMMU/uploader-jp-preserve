@@ -123,8 +123,8 @@ func Load() (Config, error) {
 	}
 	if cfg.MisskeyBaseURL != "" {
 		u, err := url.Parse(cfg.MisskeyBaseURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
-			return Config{}, fmt.Errorf("MISSKEY_BASE_URL must be an http(s) URL without user information")
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return Config{}, fmt.Errorf("MISSKEY_BASE_URL must be an https URL without query, fragment, or user information")
 		}
 	}
 	if cfg.Environment == "production" && (cfg.TurnstileSiteKey == "" || cfg.TurnstileSecretKey == "") {

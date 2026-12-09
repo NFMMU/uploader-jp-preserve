@@ -9,7 +9,7 @@ import {
 	Pencil,
 	SaveCheck,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { downloadRequestIntakeFile } from "@/api/admin";
 import { saveCatalogFileContent } from "@/api/download";
@@ -42,6 +42,18 @@ async function fetchAllArtifactFiles(
 		`/catalog/files?artifact_id=${encodeURIComponent(aid)}&all=true`,
 	);
 	return (result.items || []) as Obj[];
+}
+
+// UTF-16コード単位で切り詰め、末尾が上位サロゲート（0xD800–0xDBFF）にならないよう調整する。
+// 1文字が2コード単位を占めるサロゲートペアを分断しない。
+function safeSlice(str: string, max: number): string {
+	if (str.length <= max) return str;
+	let result = str.slice(0, max);
+	const lastCode = result.charCodeAt(result.length - 1);
+	if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+		result = result.slice(0, -1);
+	}
+	return result;
 }
 
 export function RequestDetailPage({
@@ -207,7 +219,10 @@ export function RequestDetailPage({
 	const [misskeyUploader, setMisskeyUploader] = useState("");
 	const [misskeyBusy, setMisskeyBusy] = useState(false);
 	const [misskeyMessage, setMisskeyMessage] = useState("");
+	const [misskeyPosted, setMisskeyPosted] = useState(false);
 	const [misskeyError, setMisskeyError] = useState("");
+	const [misskeyResultRequestId, setMisskeyResultRequestId] = useState("");
+	const currentMisskeyRequestIdRef = useRef<string>("");
 	const [candidates, setCandidates] = useState<Obj[]>([]);
 	const [selectedURLs, setSelectedURLs] = useState<string[]>([]);
 	const [isTitleEditing, setIsTitleEditing] = useState<boolean>(false);
@@ -233,17 +248,24 @@ export function RequestDetailPage({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 別の申請を開いたら Misskey 投稿フォームを初期化する
 	useEffect(() => {
 		setMisskeyTag("");
-		setMisskeyDistributor(String(request?.creator_name || ""));
+		setMisskeyDistributor(safeSlice(String(request?.creator_name || ""), 120));
 		setMisskeyGenre("");
 		setMisskeyUploader(
-			String(
-				request?.title ||
-					request?.linked_artifact_title ||
-					request?.linked_file_name ||
-					"",
+			safeSlice(
+				String(
+					request?.title ||
+						request?.linked_artifact_title ||
+						request?.linked_file_name ||
+						"",
+				),
+				120,
 			),
 		);
 		setMisskeyMessage("");
+		setMisskeyPosted(false);
+		setMisskeyResultRequestId("");
+		currentMisskeyRequestIdRef.current = "";
+		setMisskeyBusy(false);
 		setMisskeyError("");
 	}, [request?.id]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 申請が変わったときだけ author 候補を読み直す
@@ -428,9 +450,13 @@ export function RequestDetailPage({
 			);
 			return;
 		}
+		const thisRequestId = request.id;
 		setMisskeyBusy(true);
 		setMisskeyError("");
 		setMisskeyMessage("");
+		setMisskeyPosted(false);
+		setMisskeyResultRequestId(thisRequestId);
+		currentMisskeyRequestIdRef.current = thisRequestId;
 		try {
 			const result = await api(
 				`/moderation/public-requests/${request.id}/misskey-post`,
@@ -444,12 +470,19 @@ export function RequestDetailPage({
 					}),
 				},
 			);
-			setMisskeyMessage(String(result.note_url || "投稿しました"));
-			notify("Misskey に投稿しました");
+			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+				setMisskeyMessage(result.note_url || "");
+				setMisskeyPosted(true);
+				notify("Misskey に投稿しました");
+			}
 		} catch (e) {
-			setMisskeyError((e as Error).message);
+			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+				setMisskeyError((e as Error).message);
+			}
 		} finally {
-			setMisskeyBusy(false);
+			if (currentMisskeyRequestIdRef.current === thisRequestId) {
+				setMisskeyBusy(false);
+			}
 		}
 	}
 	async function copyCredential(value: string, field: string) {
@@ -1377,19 +1410,21 @@ export function RequestDetailPage({
 									{misskeyError && (
 										<p className="public-error">{misskeyError}</p>
 									)}
-									{misskeyMessage && (
+									{misskeyPosted && misskeyResultRequestId === request?.id && (
 										<div className="info-card">
 											<div>
 												<b>投稿しました</b>
-												<p>
-													<a
-														href={misskeyMessage}
-														target="_blank"
-														rel="noreferrer"
-													>
-														{misskeyMessage}
-													</a>
-												</p>
+												{misskeyMessage && (
+													<p>
+														<a
+															href={misskeyMessage}
+															target="_blank"
+															rel="noreferrer"
+														>
+															{misskeyMessage}
+														</a>
+													</p>
+												)}
 											</div>
 										</div>
 									)}
