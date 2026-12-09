@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nfmmu/uploader-archive/internal/gen/model"
+	"github.com/nfmmu/uploader-archive/internal/hooks"
 )
 
 const (
@@ -211,6 +212,7 @@ func (s *Server) announcePublicRequest(c *gin.Context) {
 		return
 	}
 	noteURL := s.cfg.MisskeyBaseURL + "/notes/" + note.ID
-	s.audit(c, nil, "public_request", publicRequest.ID, "public_request.misskey_announce", "success", nil)
+	actor, _ := hooks.CurrentUser(c)
+	s.audit(c, &actor, "public_request", publicRequest.ID, "public_request.misskey_announce", "success", nil)
 	c.JSON(http.StatusOK, gin.H{"note_id": note.ID, "note_url": noteURL, "text": text})
 }
