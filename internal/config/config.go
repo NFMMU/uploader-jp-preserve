@@ -35,6 +35,8 @@ type Config struct {
 	LibreDeskConversationURLTemplate string
 	TurnstileSiteKey                 string
 	TurnstileSecretKey               string
+	MisskeyBaseURL                   string
+	MisskeyToken                     string
 }
 
 func Load() (Config, error) {
@@ -65,6 +67,8 @@ func Load() (Config, error) {
 		LibreDeskConversationURLTemplate: env("LIBREDESK_CONVERSATION_URL_TEMPLATE", "{{base_url}}/inboxes/all/conversation/{{uuid}}"),
 		TurnstileSiteKey:                 strings.TrimSpace(os.Getenv("TURNSTILE_SITE_KEY")),
 		TurnstileSecretKey:               strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")),
+		MisskeyBaseURL:                   strings.TrimRight(strings.TrimSpace(os.Getenv("MISSKEY_BASE_URL")), "/"),
+		MisskeyToken:                     strings.TrimSpace(os.Getenv("MISSKEY_TOKEN")),
 	}
 	if rawKey := strings.TrimSpace(os.Getenv("SOURCE_PASSWORD_ENCRYPTION_KEY")); rawKey != "" {
 		key, err := hex.DecodeString(rawKey)
@@ -113,6 +117,15 @@ func Load() (Config, error) {
 	}
 	if (cfg.TurnstileSiteKey == "") != (cfg.TurnstileSecretKey == "") {
 		return Config{}, fmt.Errorf("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set or both be empty")
+	}
+	if (cfg.MisskeyBaseURL == "") != (cfg.MisskeyToken == "") {
+		return Config{}, fmt.Errorf("MISSKEY_BASE_URL and MISSKEY_TOKEN must both be set or both be empty")
+	}
+	if cfg.MisskeyBaseURL != "" {
+		u, err := url.Parse(cfg.MisskeyBaseURL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return Config{}, fmt.Errorf("MISSKEY_BASE_URL must be an https URL without query, fragment, or user information")
+		}
 	}
 	if cfg.Environment == "production" && (cfg.TurnstileSiteKey == "" || cfg.TurnstileSecretKey == "") {
 		return Config{}, fmt.Errorf("TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are required when APP_ENV=production")

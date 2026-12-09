@@ -133,6 +133,7 @@ func New(db *gorm.DB, cfg config.Config, logger *slog.Logger) *gin.Engine {
 	moderation.POST("/conversation-links", s.addConversationLink)
 	moderation.DELETE("/conversation-links/:id", s.deleteConversationLink)
 	moderation.POST("/public-requests/:id/ingest-upload", s.requireRoles("admin"), s.ingestPublicRequestUpload)
+	moderation.POST("/public-requests/:id/misskey-post", s.requireRoles("admin"), s.announcePublicRequest)
 
 	// System operations are separated from catalog and account management.
 	operations := auth.Group("/operations")
