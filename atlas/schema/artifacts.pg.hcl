@@ -42,6 +42,11 @@ table "artifacts" {
     type = timestamptz
     null = true
   }
+  column "rights_holder_ng" {
+    type = boolean
+    null = false
+    default = false
+  }
   primary_key {
     columns = [column.id]
   }

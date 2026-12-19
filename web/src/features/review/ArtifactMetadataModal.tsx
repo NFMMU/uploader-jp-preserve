@@ -29,6 +29,7 @@ export function ArtifactMetadataModal({
 		creator_name: artifact.creator_name || "",
 		source_url: artifact.source_url || "",
 		description: artifact.description || "",
+		rights_holder_ng: Boolean(artifact.rights_holder_ng),
 		reason: "",
 	});
 
@@ -93,6 +94,21 @@ export function ArtifactMetadataModal({
 						}
 					/>
 				</label>
+				{!isAuthor && (
+					<label className="check-label">
+						<input
+							type="checkbox"
+							checked={form.rights_holder_ng}
+							onChange={(event) =>
+								setForm({
+									...form,
+									rights_holder_ng: event.target.checked,
+								})
+							}
+						/>
+						権利者NG（この作品への保全リクエストを受け付けない）
+					</label>
+				)}
 				<label>
 					{`変更理由${isAuthor ? " (任意)" : ""}`}
 					<textarea
