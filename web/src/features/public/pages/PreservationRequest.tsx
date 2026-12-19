@@ -15,6 +15,9 @@ export function PreservationRequest() {
 	const [error, setError] = useState("");
 	const [submittedID, setSubmittedID] = useState("");
 	const [submittedMessage, setSubmittedMessage] = useState("");
+	const [submittedKind, setSubmittedKind] = useState<
+		"success" | "duplicate" | "rights_holder_ng"
+	>("success");
 	const [turnstileReset, setTurnstileReset] = useState(0);
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -27,6 +30,7 @@ export function PreservationRequest() {
 			const data = await publicAPI<{
 				id?: string;
 				duplicate?: boolean;
+				rights_holder_ng?: boolean;
 				message?: string;
 			}>("/public-requests", {
 				method: "POST",
@@ -42,12 +46,23 @@ export function PreservationRequest() {
 					contact: contact.trim(),
 				}),
 			});
-			setSubmittedID(data.id || (data.duplicate ? "duplicate" : ""));
+			if (data.rights_holder_ng) {
+				setSubmittedKind("rights_holder_ng");
+				setSubmittedID("rights_holder_ng");
+			} else if (data.duplicate) {
+				setSubmittedKind("duplicate");
+				setSubmittedID("duplicate");
+			} else {
+				setSubmittedKind("success");
+				setSubmittedID(data.id || "");
+			}
 			setSubmittedMessage(
 				data.message ||
 					(data.duplicate
 						? "このURLはすでに登録・申請済みのため、重複リクエストを破棄しました。"
-						: "リクエストを受け付けました。"),
+						: data.rights_holder_ng
+							? ""
+							: "リクエストを受け付けました。"),
 			);
 			setSourcePassword("");
 		} catch (e) {
@@ -69,13 +84,20 @@ export function PreservationRequest() {
 			</p>
 			{submittedID ? (
 				<div className="public-success">
-					<p>{submittedMessage}</p>
-					{submittedID !== "duplicate" && (
-						<p className="public-muted">
-							受付番号: <code>{submittedID}</code>
-						</p>
+					{submittedKind === "rights_holder_ng" ? (
+						<p className="public-error">{submittedMessage}</p>
+					) : (
+						<p>{submittedMessage}</p>
 					)}
-					<p className="public-muted">内容を確認してから保全を検討します。</p>
+					{submittedID !== "duplicate" &&
+						submittedID !== "rights_holder_ng" && (
+							<p className="public-muted">
+								受付番号: <code>{submittedID}</code>
+							</p>
+						)}
+					{submittedKind !== "rights_holder_ng" && (
+						<p className="public-muted">内容を確認してから保全を検討します。</p>
+					)}
 					<button
 						type="button"
 						onClick={() => {

@@ -202,6 +202,9 @@ function ArtifactCatalog({ api, refresh, notify, role }: CatalogProps) {
 							<div className="artifact-catalog-card-body">
 								<b>{item.title || "名称未設定"}</b>
 								<span>{item.creator_name || "作者不明"}</span>
+								{item.rights_holder_ng && (
+									<span className="badge amber">権利者NG</span>
+								)}
 								{item.description && <p>{item.description}</p>}
 								<small>
 									<code>{item.id}</code>
