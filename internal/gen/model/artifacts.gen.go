@@ -23,6 +23,7 @@ type Artifact struct {
 	UpdatedAt   time.Time      `gorm:"column:updated_at;type:timestamp with time zone;not null;default:now()" json:"updated_at"`
 	DeletedAt   gorm.DeletedAt `gorm:"column:deleted_at;type:timestamp with time zone;index:artifacts_deleted_at_idx,priority:1" json:"deleted_at"`
 	PublishedAt *time.Time     `gorm:"column:published_at;type:timestamp with time zone;index:artifacts_published_at_idx,priority:1" json:"published_at"`
+	RightsHolderNG bool        `gorm:"column:rights_holder_ng;type:boolean;not null;default:false" json:"rights_holder_ng"`
 }
 
 // TableName Artifact's table name

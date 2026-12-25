@@ -18,13 +18,14 @@ import (
 // updateArtifactMetadata edits the descriptive record separately from file bytes.
 func (s *Server) updateArtifactMetadata(c *gin.Context) {
 	var req struct {
-		Title       *string `json:"title" binding:"omitempty,max=500"`
-		CreatorName *string `json:"creator_name" binding:"omitempty,max=255"`
-		SourceURL   *string `json:"source_url" binding:"omitempty,max=4096"`
-		Description *string `json:"description" binding:"omitempty,max=20000"`
-		Reason      *string `json:"reason" binding:"omitempty,max=2000"`
+		Title          *string `json:"title" binding:"omitempty,max=500"`
+		CreatorName    *string `json:"creator_name" binding:"omitempty,max=255"`
+		SourceURL      *string `json:"source_url" binding:"omitempty,max=4096"`
+		Description    *string `json:"description" binding:"omitempty,max=20000"`
+		RightsHolderNG *bool   `json:"rights_holder_ng"`
+		Reason         *string `json:"reason" binding:"omitempty,max=2000"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil || (req.Title == nil && req.CreatorName == nil && req.SourceURL == nil && req.Description == nil) {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Title == nil && req.CreatorName == nil && req.SourceURL == nil && req.Description == nil && req.RightsHolderNG == nil) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "at least one valid metadata field is required"})
 		return
 	}
@@ -38,6 +39,9 @@ func (s *Server) updateArtifactMetadata(c *gin.Context) {
 	}
 	if req.CreatorName != nil {
 		updates["creator_name"] = trimOptional(req.CreatorName)
+	}
+	if req.RightsHolderNG != nil {
+		updates["rights_holder_ng"] = *req.RightsHolderNG
 	}
 	if req.SourceURL != nil {
 		validated, err := uploaderSourceURLForStorage(*req.SourceURL)
