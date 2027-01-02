@@ -61,6 +61,9 @@ func (s *Server) submitPublicRequest(c *gin.Context) {
 			return
 		}
 		req.SourceURL = &validated
+		if err := s.checkRightsHolderNG(c, *req.SourceURL); err != nil {
+			return
+		}
 		if req.Title == nil || strings.TrimSpace(*req.Title) == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "保存申請ではタイトルを入力してください。"})
 			return
@@ -434,6 +437,32 @@ func (s *Server) getPublicRequest(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"item": item})
 }
+
+// checkRightsHolderNG rejects a preservation request when the upload root
+// artifact of the source URL is already marked as rights-holder NG.
+// 重複リクエストと同じくHTTP 200で返却し、フロントエンドは別メッセージを表示する。
+func (s *Server) checkRightsHolderNG(c *gin.Context, sourceURL string) error {
+	rootURL := uploaderArtifactSourceURL(sourceURL)
+	if !strings.HasPrefix(rootURL, "/") {
+		return nil
+	}
+	var artifact model.Artifact
+	if err := s.db.WithContext(c.Request.Context()).
+		Where("source_url = ? AND deleted_at IS NULL AND rights_holder_ng = ?", rootURL, true).
+		First(&artifact).Error; err == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"rights_holder_ng": true,
+			"message":          "このURLの権利者NG（権利者からの保全お断り）が登録されているため、リクエストを受け付けられません。",
+		})
+		return errAbortRightsHolderNG
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "権利者NG状態の確認に失敗しました。"})
+		return err
+	}
+	return nil
+}
+
+var errAbortRightsHolderNG = errors.New("rights holder NG")
 
 func sameOptionalRequestTarget(left, right *string) bool {
 	if left == nil || right == nil {
